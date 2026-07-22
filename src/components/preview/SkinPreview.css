@@ -1,0 +1,189 @@
+.skin-preview {
+  --preview-ink: var(--ink, #253126);
+  --preview-cream: var(--cream, #fff7e8);
+  --preview-sky: var(--sky, #ccecff);
+  --preview-grass: var(--grass, #63a84d);
+  --preview-clay: var(--clay, #d96f45);
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  min-height: 32rem;
+  overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--preview-ink) 82%, transparent);
+  background: var(--preview-sky);
+  clip-path: polygon(
+    0 10px,
+    10px 10px,
+    10px 0,
+    calc(100% - 10px) 0,
+    calc(100% - 10px) 10px,
+    100% 10px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    10px calc(100% - 10px),
+    0 calc(100% - 10px)
+  );
+}
+
+.skin-preview::before,
+.skin-preview::after {
+  position: absolute;
+  z-index: 0;
+  content: "";
+  pointer-events: none;
+  background: color-mix(in srgb, var(--preview-cream) 90%, var(--preview-sky));
+}
+
+.skin-preview::before {
+  top: 2.25rem;
+  left: 8%;
+  width: 3.25rem;
+  height: 0.8rem;
+  box-shadow: 0.8rem -0.8rem 0 -0.02rem
+    color-mix(in srgb, var(--preview-cream) 90%, var(--preview-sky));
+}
+
+.skin-preview::after {
+  top: 5.25rem;
+  right: 9%;
+  width: 2.4rem;
+  height: 0.65rem;
+  box-shadow: -0.65rem -0.65rem 0 -0.02rem
+    color-mix(in srgb, var(--preview-cream) 90%, var(--preview-sky));
+}
+
+.skin-preview__canvas {
+  position: absolute !important;
+  inset: 0;
+  z-index: 1;
+  width: 100% !important;
+  height: 100% !important;
+  touch-action: none;
+}
+
+.skin-preview__badge {
+  position: absolute;
+  z-index: 3;
+  top: 0.75rem;
+  left: 0.85rem;
+  margin: 0;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--preview-ink) 75%, transparent);
+  background: color-mix(in srgb, var(--preview-cream) 92%, transparent);
+  color: var(--preview-ink);
+  font-family: "Pixelify Sans Variable", sans-serif;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--preview-ink) 18%, transparent);
+}
+
+.skin-preview__controls {
+  position: absolute;
+  z-index: 4;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  left: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  pointer-events: none;
+}
+
+.skin-preview__view-buttons,
+.skin-preview__mode-buttons {
+  display: flex;
+  gap: 0.28rem;
+  padding: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--preview-ink) 70%, transparent);
+  background: color-mix(in srgb, var(--preview-cream) 94%, transparent);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--preview-ink) 18%, transparent);
+  pointer-events: auto;
+}
+
+.skin-preview__button {
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0.28rem 0.42rem;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--preview-ink) 82%, transparent);
+  font:
+    650 0.75rem/1 "Noto Sans SC Variable",
+    sans-serif;
+  cursor: pointer;
+}
+
+.skin-preview__button:hover {
+  background: color-mix(in srgb, var(--preview-sky) 60%, var(--preview-cream));
+}
+
+.skin-preview__button[aria-pressed="true"] {
+  background: color-mix(
+    in srgb,
+    var(--preview-grass) 24%,
+    var(--preview-cream)
+  );
+  color: var(--preview-ink);
+  box-shadow: inset 0 -3px 0
+    color-mix(in srgb, var(--preview-ink) 30%, transparent);
+}
+
+.skin-preview__button:focus-visible {
+  outline: 3px solid var(--preview-clay);
+  outline-offset: 2px;
+}
+
+.skin-preview__unsupported {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 2rem;
+  background: var(--preview-cream);
+  color: var(--preview-ink);
+  text-align: center;
+}
+
+.skin-preview__unsupported strong {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-size: 1.1rem;
+}
+
+.skin-preview__unsupported p {
+  max-width: 26rem;
+  margin: 0;
+  color: color-mix(in srgb, var(--preview-ink) 72%, var(--preview-cream));
+  line-height: 1.6;
+}
+
+@container (max-width: 30rem) {
+  .skin-preview__controls {
+    align-items: flex-end;
+  }
+
+  .skin-preview__view-buttons {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .skin-preview__mode-buttons {
+    flex-direction: column;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skin-preview *,
+  .skin-preview *::before,
+  .skin-preview *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
