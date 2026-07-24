@@ -1,0 +1,185 @@
+.workspace-panel {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--paper);
+  border: 2px solid var(--line-dark);
+  box-shadow: var(--shadow);
+}
+
+.workspace-panel::before {
+  position: absolute;
+  z-index: 2;
+  top: -2px;
+  right: 18px;
+  width: 18px;
+  height: 7px;
+  content: "";
+  background: var(--accent, var(--grass));
+}
+
+.panel-loading {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.loading-pixels {
+  display: grid;
+  grid-template-columns: repeat(3, 12px);
+  grid-template-rows: repeat(2, 12px);
+  gap: 3px;
+}
+
+.loading-pixels span {
+  background: var(--grass);
+  animation: pixel-hop 900ms steps(2, end) infinite;
+}
+
+.loading-pixels span:nth-child(2) {
+  animation-delay: 150ms;
+  background: var(--sky);
+}
+
+.loading-pixels span:nth-child(3) {
+  animation-delay: 300ms;
+  background: var(--clay);
+}
+
+.loading-pixels span:nth-child(4) {
+  grid-column: 2;
+  animation-delay: 450ms;
+  background: var(--gold);
+}
+
+@keyframes pixel-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1.5px solid var(--line);
+  background: #fffaf0;
+}
+
+.panel-title-group {
+  min-width: 0;
+  margin-right: auto;
+}
+
+.panel-kicker {
+  display: block;
+  color: var(--ink-soft);
+  font-family: var(--pixel);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.panel-title {
+  margin: 3px 0 0;
+  font-size: 15px;
+  font-weight: 850;
+  line-height: 1.1;
+}
+
+.mode-switch,
+.segmented-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--cream-deep);
+  border: 1px solid var(--line);
+}
+
+/* Flat chips inside mode-switch / segmented-control (not raised paper buttons). */
+.segmented-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  gap: 7px;
+  padding: 0 9px;
+  border: 0;
+  color: #52604e;
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 750;
+  transition:
+    transform 100ms ease,
+    box-shadow 100ms ease,
+    background-color 120ms ease;
+}
+
+.segmented-button:hover:not(:disabled) {
+  background: #fff;
+  transform: translateY(-1px);
+  box-shadow: none;
+}
+
+.segmented-button:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--cream-deep);
+}
+
+.segmented-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.44;
+}
+
+.segmented-button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 2px 0 rgba(85, 69, 40, 0.12);
+}
+
+@media (max-width: 719px) {
+  .workspace-panel {
+    position: relative;
+    inset: auto;
+    display: none;
+    width: 100%;
+    height: 100%;
+    transform: none;
+    transition: none;
+  }
+
+  .workspace-panel.mobile-active {
+    display: flex;
+  }
+
+  .panel-heading {
+    min-height: 46px;
+    padding-block: 6px;
+  }
+
+  .panel-kicker {
+    display: none;
+  }
+}
+
+@media (max-width: 410px) {
+  .mode-switch .segmented-button {
+    padding-inline: 7px;
+  }
+}

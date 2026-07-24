@@ -11,7 +11,9 @@ export type IconName =
   | "eye"
   | "eyedropper"
   | "fill"
+  | "folder"
   | "grid"
+  | "history"
   | "image"
   | "layers"
   | "line"
@@ -28,6 +30,7 @@ export type IconName =
   | "sparkles"
   | "square"
   | "stop"
+  | "trash"
   | "undo"
   | "upload"
   | "user"
@@ -76,10 +79,21 @@ const paths: Record<IconName, React.ReactNode> = {
       <path d="m8 10 6 6M20 17s2 2 0 4c-2-2 0-4 0-4Z" />
     </>
   ),
+  folder: (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    </>
+  ),
   grid: (
     <>
       <rect x="3" y="3" width="18" height="18" rx="2" />
       <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />
+    </>
+  ),
+  history: (
+    <>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5M12 7v5l3 2" />
     </>
   ),
   image: (
@@ -144,6 +158,12 @@ const paths: Record<IconName, React.ReactNode> = {
   ),
   square: <rect x="4" y="4" width="16" height="16" rx="1" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="1" />,
+  trash: (
+    <>
+      <path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14" />
+      <path d="M10 11v6M14 11v6" />
+    </>
+  ),
   undo: (
     <>
       <path d="m8 7-4 4 4 4" />

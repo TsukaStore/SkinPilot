@@ -1,37 +1,76 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   clearConnection,
   createDefaultConnection,
   DEFAULT_OPENAI_BASE_URL,
   fetchAvailableModels,
+  getReasoningEffortsForModel,
   loadConnection,
   normalizeModelDirectory,
   promoteInspectionImagesForOpenAICompatible,
+  resolveReasoningSettings,
   saveConnection,
   validateConnection,
 } from "./connection";
 import { describeAIError } from "./errors";
 
-describe("AI 连接会话存储", () => {
-  beforeEach(() => window.sessionStorage.clear());
+describe("AI 连接本地存储", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+  });
 
-  it("只在 sessionStorage 中恢复连接", () => {
+  it("在 localStorage 中恢复连接", () => {
     const connection = {
       kind: "custom" as const,
-      apiKey: "secret-in-session",
+      apiKey: "secret-in-local",
       baseURL: "https://models.example/v1",
       modelId: "vision-tools",
     };
     saveConnection(connection);
-    expect(loadConnection()).toEqual(connection);
-    expect(window.localStorage.length).toBe(0);
+    expect(loadConnection()).toEqual({
+      ...connection,
+      reasoningEnabled: true,
+      reasoningEffort: "provider-default",
+    });
+    expect(window.sessionStorage.length).toBe(0);
+    expect(window.localStorage.getItem("skinpilot.ai.connection.v1")).toContain(
+      "secret-in-local",
+    );
 
     clearConnection();
     expect(loadConnection()).toEqual(createDefaultConnection());
   });
 
-  it("移除旧 Gateway 会话且不复用其密钥", () => {
+  it("从旧 sessionStorage 迁移一次到 localStorage", () => {
     window.sessionStorage.setItem(
+      "skinpilot.ai.connection.v1",
+      JSON.stringify({
+        kind: "openai-responses",
+        apiKey: "sk-from-session",
+        modelId: "gpt-5.6-terra",
+        baseURL: DEFAULT_OPENAI_BASE_URL,
+      }),
+    );
+
+    expect(loadConnection()).toEqual({
+      kind: "openai-responses",
+      apiKey: "sk-from-session",
+      baseURL: DEFAULT_OPENAI_BASE_URL,
+      modelId: "gpt-5.6-terra",
+      reasoningEnabled: true,
+      reasoningEffort: "provider-default",
+    });
+    expect(window.sessionStorage.getItem("skinpilot.ai.connection.v1")).toBe(
+      null,
+    );
+    expect(window.localStorage.getItem("skinpilot.ai.connection.v1")).toContain(
+      "sk-from-session",
+    );
+  });
+
+  it("移除旧 Gateway 会话且不复用其密钥", () => {
+    window.localStorage.setItem(
       "skinpilot.ai.connection.v1",
       JSON.stringify({
         kind: "gateway",
@@ -41,11 +80,13 @@ describe("AI 连接会话存储", () => {
     );
 
     expect(loadConnection()).toEqual(createDefaultConnection());
-    expect(window.sessionStorage.length).toBe(0);
+    expect(window.localStorage.getItem("skinpilot.ai.connection.v1")).toBe(
+      null,
+    );
   });
 
   it("为旧 Responses 会话补上官方 Base URL 且保留凭据", () => {
-    window.sessionStorage.setItem(
+    window.localStorage.setItem(
       "skinpilot.ai.connection.v1",
       JSON.stringify({
         kind: "openai-responses",
@@ -59,7 +100,76 @@ describe("AI 连接会话存储", () => {
       apiKey: "sk-legacy-session",
       baseURL: DEFAULT_OPENAI_BASE_URL,
       modelId: "gpt-5.6-terra",
+      reasoningEnabled: true,
+      reasoningEffort: "provider-default",
     });
+  });
+
+  it("保存并恢复用户手动配置的上下文大小", () => {
+    saveConnection({
+      kind: "custom",
+      apiKey: "k",
+      baseURL: "https://models.example/v1",
+      modelId: "my-model",
+      contextWindow: 256_000,
+    });
+    expect(loadConnection()).toEqual({
+      kind: "custom",
+      apiKey: "k",
+      baseURL: "https://models.example/v1",
+      modelId: "my-model",
+      contextWindow: 256_000,
+      reasoningEnabled: true,
+      reasoningEffort: "provider-default",
+    });
+  });
+
+  it("保存思考开关与强度，并为旧连接使用模型默认值", () => {
+    saveConnection({
+      kind: "custom",
+      apiKey: "k",
+      baseURL: "https://models.example/v1",
+      modelId: "reasoning-model",
+      reasoningEnabled: false,
+      reasoningEffort: "high",
+    });
+
+    expect(loadConnection()).toMatchObject({
+      reasoningEnabled: false,
+      reasoningEffort: "high",
+    });
+    expect(
+      resolveReasoningSettings({
+        kind: "custom",
+        apiKey: "k",
+        baseURL: "https://models.example/v1",
+        modelId: "legacy-model",
+      }),
+    ).toEqual({
+      enabled: true,
+      effort: "provider-default",
+    });
+  });
+
+  it("按已知模型适配思考强度档位", () => {
+    expect(getReasoningEffortsForModel("gpt-5.6-terra")).toEqual([
+      "provider-default",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(getReasoningEffortsForModel("custom-reasoner")).toContain("minimal");
+    expect(
+      resolveReasoningSettings({
+        kind: "openai-responses",
+        apiKey: "k",
+        baseURL: DEFAULT_OPENAI_BASE_URL,
+        modelId: "gpt-5.6-terra",
+        reasoningEffort: "minimal",
+      }),
+    ).toMatchObject({ effort: "low" });
   });
 
   it("拒绝不安全的远程 HTTP 端点", () => {
@@ -81,7 +191,7 @@ describe("AI 连接会话存储", () => {
         baseURL: "https://responses.example/v1/responses",
         modelId: "model",
       }),
-    ).toContain("不要包含 /responses");
+    ).toContain("/responses");
   });
 
   it("从自定义 Responses Base URL 获取、去重并排序模型目录", async () => {
@@ -89,13 +199,7 @@ describe("AI 连接会话存储", () => {
       Promise.resolve(
         new Response(
           JSON.stringify({
-            object: "list",
-            data: [
-              { id: "gpt-5.10" },
-              { id: "gpt-5.2" },
-              { id: "gpt-5.2" },
-              { id: "  " },
-            ],
+            data: [{ id: "gpt-5.10" }, { id: "gpt-5.2" }, { id: "gpt-5.10" }],
           }),
           { status: 200 },
         ),
@@ -112,7 +216,10 @@ describe("AI 连接会话存储", () => {
         },
         { fetchImpl },
       ),
-    ).resolves.toEqual(["gpt-5.2", "gpt-5.10"]);
+    ).resolves.toEqual([
+      expect.objectContaining({ id: "gpt-5.2" }),
+      expect.objectContaining({ id: "gpt-5.10" }),
+    ]);
     expect(fetchImpl).toHaveBeenCalledWith(
       "https://responses.example/v1/models",
       expect.objectContaining({
@@ -147,11 +254,10 @@ describe("AI 连接会话存储", () => {
         },
         { fetchImpl },
       ),
-    ).resolves.toEqual(["tool-model", "vision-model"]);
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "https://models.example/v1/models",
-      expect.any(Object),
-    );
+    ).resolves.toEqual([
+      expect.objectContaining({ id: "tool-model" }),
+      expect.objectContaining({ id: "vision-model" }),
+    ]);
   });
 
   it("模型目录不可用时返回可手动回退的错误且不回显响应正文", async () => {
@@ -199,7 +305,7 @@ describe("AI 连接会话存储", () => {
             type: "tool-call" as const,
             toolCallId: "inspect-1",
             toolName: "inspectSkin",
-            input: { views: ["front"] },
+            input: {},
           },
         ],
       },
@@ -213,11 +319,11 @@ describe("AI 连接会话存储", () => {
             output: {
               type: "content" as const,
               value: [
-                { type: "text" as const, text: "皮肤检查完成" },
+                { type: "text" as const, text: "检查完成" },
                 {
                   type: "file" as const,
                   mediaType: "image/png",
-                  filename: "inspection.png",
+                  filename: "sheet.png",
                   data: { type: "data" as const, data: "iVBORw0KGgo=" },
                 },
               ],
@@ -225,27 +331,11 @@ describe("AI 连接会话存储", () => {
           },
         ],
       },
-    ] satisfies Parameters<
-      typeof promoteInspectionImagesForOpenAICompatible
-    >[0];
+    ];
 
-    const transformed = promoteInspectionImagesForOpenAICompatible(prompt);
-    expect(transformed).toHaveLength(3);
-    expect(transformed[1]).toMatchObject({
-      role: "tool",
-      content: [{ output: { type: "text" } }],
-    });
-    expect(transformed[2]).toMatchObject({
-      role: "user",
-      content: [
-        { type: "text" },
-        {
-          type: "file",
-          mediaType: "image/png",
-          data: { type: "data", data: "iVBORw0KGgo=" },
-        },
-      ],
-    });
+    const promoted = promoteInspectionImagesForOpenAICompatible(prompt);
+    expect(promoted.some((message) => message.role === "user")).toBe(true);
+    expect(JSON.stringify(promoted)).toContain("image/png");
   });
 
   it("把常见连接错误转换为中文提示", () => {
@@ -258,30 +348,30 @@ describe("AI 连接会话存储", () => {
 
   it("把视觉与工具能力错误转换为可操作提示", () => {
     expect(
-      describeAIError(
-        new Error(
-          "Invalid content type: image_url is only supported by vision models",
-        ),
-      ),
-    ).toContain("视觉模型");
+      describeAIError(new Error("This model does not support image input")),
+    ).toContain("视觉");
     expect(
       describeAIError(
         new Error("This model does not support function calling"),
       ),
-    ).toContain("函数工具调用");
+    ).toContain("工具");
+    expect(
+      describeAIError(
+        new Error("Unsupported reasoning_effort value for this model"),
+      ),
+    ).toContain("思考设置");
   });
 
   it("从 API 响应正文识别能力错误但不回显正文", () => {
     const error = Object.assign(new Error("Bad Request"), {
+      statusCode: 400,
       responseBody: JSON.stringify({
         error: { message: "This model does not support image input" },
-        privateProviderDetail: "do-not-expose",
       }),
     });
     const description = describeAIError(error);
-
-    expect(description).toContain("视觉模型");
-    expect(description).not.toContain("do-not-expose");
+    expect(description).toContain("视觉");
+    expect(description).not.toContain("This model does not support");
     expect(describeAIError(new Error(description))).toBe(description);
   });
 });

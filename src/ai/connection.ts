@@ -5,14 +5,54 @@ import {
   type LanguageModel,
   type LanguageModelMiddleware,
 } from "ai";
+import { createContextPruneMiddleware } from "./contextPolicy";
+import {
+  lookupKnownContextWindow,
+  normalizeModelCatalog,
+  type ModelCatalogEntry,
+} from "./modelCatalog";
 
 export const DEFAULT_OPENAI_MODEL = "gpt-5.6-terra";
 export const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
+export const AI_REASONING_EFFORTS = [
+  "provider-default",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
 
-export const OPENAI_MODEL_SUGGESTIONS = [
-  DEFAULT_OPENAI_MODEL,
-  "gpt-5.6-sol",
-  "gpt-5.6-luna",
+export type AIReasoningEffort = (typeof AI_REASONING_EFFORTS)[number];
+
+export type AIReasoningSettings = {
+  enabled: boolean;
+  effort: AIReasoningEffort;
+};
+
+const GPT_5_6_REASONING_EFFORTS: readonly AIReasoningEffort[] = [
+  "provider-default",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+export const OPENAI_MODEL_SUGGESTIONS: readonly ModelCatalogEntry[] = [
+  {
+    id: DEFAULT_OPENAI_MODEL,
+    contextWindow: lookupKnownContextWindow(DEFAULT_OPENAI_MODEL),
+  },
+  {
+    id: "gpt-5.6-sol",
+    contextWindow: lookupKnownContextWindow("gpt-5.6-sol"),
+  },
+  {
+    id: "gpt-5.6-luna",
+    contextWindow: lookupKnownContextWindow("gpt-5.6-luna"),
+  },
 ] as const;
 
 const CONNECTION_STORAGE_KEY = "skinpilot.ai.connection.v1";
@@ -22,6 +62,11 @@ export type OpenAIResponsesConnection = {
   apiKey: string;
   baseURL: string;
   modelId: string;
+  /** Optional tokens window for context pruning budget. */
+  contextWindow?: number;
+  /** Omitted by legacy connections; resolves to provider-default reasoning. */
+  reasoningEnabled?: boolean;
+  reasoningEffort?: AIReasoningEffort;
 };
 
 export type CustomConnection = {
@@ -29,9 +74,13 @@ export type CustomConnection = {
   apiKey: string;
   baseURL: string;
   modelId: string;
+  contextWindow?: number;
+  reasoningEnabled?: boolean;
+  reasoningEffort?: AIReasoningEffort;
 };
 
 export type AIConnection = OpenAIResponsesConnection | CustomConnection;
+export type { ModelCatalogEntry };
 
 export type FetchAvailableModelsOptions = {
   fetchImpl?: typeof fetch;
@@ -44,23 +93,58 @@ export function createDefaultConnection(): OpenAIResponsesConnection {
     apiKey: "",
     baseURL: DEFAULT_OPENAI_BASE_URL,
     modelId: DEFAULT_OPENAI_MODEL,
+    // Prefill only; user can edit or clear in settings.
+    contextWindow: lookupKnownContextWindow(DEFAULT_OPENAI_MODEL),
+    reasoningEnabled: true,
+    reasoningEffort: "provider-default",
   };
 }
 
-function canUseSessionStorage(): boolean {
-  return typeof window !== "undefined" && "sessionStorage" in window;
+export function resolveReasoningSettings(
+  connection: AIConnection,
+): AIReasoningSettings {
+  const requestedEffort = isAIReasoningEffort(connection.reasoningEffort)
+    ? connection.reasoningEffort
+    : "provider-default";
+  const supportedEfforts = getReasoningEffortsForModel(connection.modelId);
+
+  return {
+    enabled: connection.reasoningEnabled !== false,
+    effort: supportedEfforts.includes(requestedEffort)
+      ? requestedEffort
+      : requestedEffort === "minimal"
+        ? "low"
+        : "provider-default",
+  };
 }
 
+export function getReasoningEffortsForModel(
+  modelId: string,
+): readonly AIReasoningEffort[] {
+  return /^gpt-5\.6(?:-|$)/i.test(modelId.trim())
+    ? GPT_5_6_REASONING_EFFORTS
+    : AI_REASONING_EFFORTS;
+}
+
+function canUseLocalStorage(): boolean {
+  return typeof window !== "undefined" && "localStorage" in window;
+}
+
+/**
+ * Load AI connection from localStorage (persists across tabs/restarts).
+ * Migrates any legacy sessionStorage value once.
+ */
 export function loadConnection(): AIConnection {
-  if (!canUseSessionStorage()) return createDefaultConnection();
+  if (!canUseLocalStorage()) return createDefaultConnection();
 
   try {
-    const value = window.sessionStorage.getItem(CONNECTION_STORAGE_KEY);
+    migrateConnectionFromSessionStorage();
+    const value = window.localStorage.getItem(CONNECTION_STORAGE_KEY);
     if (!value) return createDefaultConnection();
 
     const candidate: unknown = JSON.parse(value);
     if (isLegacyGatewayConnection(candidate)) {
-      window.sessionStorage.removeItem(CONNECTION_STORAGE_KEY);
+      window.localStorage.removeItem(CONNECTION_STORAGE_KEY);
       return createDefaultConnection();
     }
     return normalizeAIConnection(candidate) ?? createDefaultConnection();
@@ -70,23 +154,38 @@ export function loadConnection(): AIConnection {
 }
 
 export function saveConnection(connection: AIConnection): void {
-  if (!canUseSessionStorage()) return;
+  if (!canUseLocalStorage()) return;
   try {
-    window.sessionStorage.setItem(
+    window.localStorage.setItem(
       CONNECTION_STORAGE_KEY,
       JSON.stringify(connection),
     );
+    // Drop legacy session copy so clears stay consistent.
+    window.sessionStorage?.removeItem(CONNECTION_STORAGE_KEY);
   } catch {
     // The in-memory connection still works if storage is unavailable.
   }
 }
 
 export function clearConnection(): void {
-  if (!canUseSessionStorage()) return;
+  if (!canUseLocalStorage()) return;
   try {
-    window.sessionStorage.removeItem(CONNECTION_STORAGE_KEY);
+    window.localStorage.removeItem(CONNECTION_STORAGE_KEY);
+    window.sessionStorage?.removeItem(CONNECTION_STORAGE_KEY);
   } catch {
     // Nothing else persists the key.
+  }
+}
+
+function migrateConnectionFromSessionStorage(): void {
+  try {
+    if (window.localStorage.getItem(CONNECTION_STORAGE_KEY)) return;
+    const legacy = window.sessionStorage?.getItem(CONNECTION_STORAGE_KEY);
+    if (!legacy) return;
+    window.localStorage.setItem(CONNECTION_STORAGE_KEY, legacy);
+    window.sessionStorage.removeItem(CONNECTION_STORAGE_KEY);
+  } catch {
+    // Ignore migration failures; user can reconnect.
   }
 }
 
@@ -101,13 +200,22 @@ export function isConnectionReady(connection: AIConnection): boolean {
 export function validateConnection(connection: AIConnection): string | null {
   if (!connection.apiKey.trim()) return "请输入 API Key。";
   if (!connection.modelId.trim()) return "请输入或选择模型 ID。";
+  if (connection.contextWindow != null) {
+    if (
+      !Number.isInteger(connection.contextWindow) ||
+      connection.contextWindow < 1_000 ||
+      connection.contextWindow > 10_000_000
+    ) {
+      return "上下文大小应是 1000 到 10000000 之间的整数 tokens。";
+    }
+  }
   return validateBaseURL(connection.baseURL);
 }
 
 export async function fetchAvailableModels(
   connection: AIConnection,
   options: FetchAvailableModelsOptions = {},
-): Promise<string[]> {
+): Promise<ModelCatalogEntry[]> {
   const apiKey = connection.apiKey.trim();
   if (!apiKey) throw new Error("请先输入 API Key，再获取模型列表。");
 
@@ -143,33 +251,9 @@ export async function fetchAvailableModels(
   return normalizeModelDirectory(body);
 }
 
-export function normalizeModelDirectory(body: unknown): string[] {
-  let entries: unknown[] | null = null;
-
-  if (Array.isArray(body)) {
-    entries = body;
-  } else if (typeof body === "object" && body !== null) {
-    const record = body as Record<string, unknown>;
-    if (Array.isArray(record.data)) entries = record.data;
-    else if (Array.isArray(record.models)) entries = record.models;
-  }
-
-  if (!entries) {
-    throw new Error("模型服务返回了无法识别的目录格式，请手动输入模型 ID。");
-  }
-
-  const modelIds = entries
-    .map((entry) => {
-      if (typeof entry === "string") return entry.trim();
-      if (typeof entry !== "object" || entry === null) return "";
-      const id = (entry as Record<string, unknown>).id;
-      return typeof id === "string" ? id.trim() : "";
-    })
-    .filter(Boolean);
-
-  return [...new Set(modelIds)].sort((left, right) =>
-    left.localeCompare(right, "en", { numeric: true, sensitivity: "base" }),
-  );
+/** @deprecated Prefer normalizeModelCatalog; kept as a thin alias for callers. */
+export function normalizeModelDirectory(body: unknown): ModelCatalogEntry[] {
+  return normalizeModelCatalog(body);
 }
 
 function getModelsEndpoint(connection: AIConnection): string {
@@ -208,11 +292,21 @@ export function createLanguageModel(connection: AIConnection): LanguageModel {
   const validationError = validateConnection(connection);
   if (validationError) throw new Error(validationError);
 
+  const contextWindow =
+    connection.contextWindow ?? lookupKnownContextWindow(connection.modelId);
+  const pruneMiddleware = createContextPruneMiddleware({
+    contextWindow,
+  }) as LanguageModelMiddleware;
+
   if (connection.kind === "openai-responses") {
-    return createOpenAI({
+    const model = createOpenAI({
       apiKey: connection.apiKey.trim(),
       baseURL: connection.baseURL.trim().replace(/\/+$/, ""),
     }).responses(connection.modelId.trim());
+    return wrapLanguageModel({
+      model,
+      middleware: pruneMiddleware,
+    });
   }
 
   const provider = createOpenAICompatible({
@@ -222,7 +316,7 @@ export function createLanguageModel(connection: AIConnection): LanguageModel {
   });
   return wrapLanguageModel({
     model: provider.languageModel(connection.modelId.trim()),
-    middleware: customVisionToolResultMiddleware,
+    middleware: [pruneMiddleware, customVisionToolResultMiddleware],
   });
 }
 
@@ -340,6 +434,9 @@ function normalizeAIConnection(value: unknown): AIConnection | null {
           ? record.baseURL
           : DEFAULT_OPENAI_BASE_URL,
       modelId: record.modelId,
+      contextWindow: readStoredContextWindow(record.contextWindow),
+      reasoningEnabled: readStoredReasoningEnabled(record.reasoningEnabled),
+      reasoningEffort: readStoredReasoningEffort(record.reasoningEffort),
     };
   }
   if (record.kind === "custom" && typeof record.baseURL === "string") {
@@ -348,9 +445,35 @@ function normalizeAIConnection(value: unknown): AIConnection | null {
       apiKey: record.apiKey,
       baseURL: record.baseURL,
       modelId: record.modelId,
+      contextWindow: readStoredContextWindow(record.contextWindow),
+      reasoningEnabled: readStoredReasoningEnabled(record.reasoningEnabled),
+      reasoningEffort: readStoredReasoningEffort(record.reasoningEffort),
     };
   }
   return null;
+}
+
+/** Only the user-saved value — never invent a context window on load. */
+function readStoredContextWindow(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return Math.round(value);
+  }
+  return undefined;
+}
+
+function readStoredReasoningEnabled(value: unknown): boolean {
+  return typeof value === "boolean" ? value : true;
+}
+
+function readStoredReasoningEffort(value: unknown): AIReasoningEffort {
+  return isAIReasoningEffort(value) ? value : "provider-default";
+}
+
+function isAIReasoningEffort(value: unknown): value is AIReasoningEffort {
+  return (
+    typeof value === "string" &&
+    (AI_REASONING_EFFORTS as readonly string[]).includes(value)
+  );
 }
 
 function validateBaseURL(baseURL: string): string | null {

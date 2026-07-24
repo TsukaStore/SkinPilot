@@ -70,6 +70,26 @@ export function describeAIError(error: unknown): string {
   }
 
   if (
+    hasAny(normalized, [
+      "reasoning effort",
+      "reasoning_effort",
+      "reasoning.effort",
+      "thinking",
+    ]) &&
+    hasAny(normalized, [
+      "unsupported",
+      "not support",
+      "does not support",
+      "doesn't support",
+      "invalid",
+      "not allowed",
+      "unknown",
+    ])
+  ) {
+    return "当前模型或服务不支持所选思考设置，请在 AI 连接设置中改为“自动”、降低强度或关闭模型思考。";
+  }
+
+  if (
     normalized.includes("model") &&
     (normalized.includes("not found") || normalized.includes("404"))
   ) {
@@ -78,6 +98,22 @@ export function describeAIError(error: unknown): string {
 
   if (normalized.includes("429") || normalized.includes("rate limit")) {
     return "模型服务请求过于频繁或额度不足，请稍后再试。";
+  }
+
+  if (
+    hasAny(normalized, [
+      "context length",
+      "context_length",
+      "maximum context",
+      "max context",
+      "too many tokens",
+      "token limit",
+      "context window",
+      "prompt is too long",
+      "request too large",
+    ])
+  ) {
+    return "对话上下文过长。可点击「新对话」清空历史（皮肤保留），或换更大上下文窗口的模型；助手也会自动省略旧检查图。";
   }
 
   if (normalized.includes("abort")) return "已停止本轮 AI 设计。";
@@ -136,6 +172,7 @@ function isFriendlyMessage(message: string): boolean {
     "API Key 无效",
     "浏览器无法连接模型服务",
     "当前模型不支持",
+    "当前模型或服务不支持",
     "模型不存在",
     "模型服务请求过于频繁",
     "已停止本轮 AI 设计",

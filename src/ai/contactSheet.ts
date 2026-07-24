@@ -1,11 +1,13 @@
 import type { CaptureResult } from "./previewBridge";
+import type { SkinSize } from "../skin/types";
 
 export async function appendUVAtlas(
   capture: CaptureResult,
   pixels: Uint8ClampedArray,
+  size: SkinSize,
 ): Promise<CaptureResult> {
-  if (pixels.length !== 64 * 64 * 4) {
-    throw new Error("皮肤像素数据不是 64×64 RGBA。");
+  if (pixels.length !== size * size * 4) {
+    throw new Error(`皮肤像素数据不是 ${size}×${size} RGBA。`);
   }
 
   const source = await loadImage(
@@ -25,12 +27,12 @@ export async function appendUVAtlas(
   context.drawImage(source, 0, 0, capture.width, capture.height);
 
   const atlas = window.document.createElement("canvas");
-  atlas.width = 64;
-  atlas.height = 64;
+  atlas.width = size;
+  atlas.height = size;
   const atlasContext = atlas.getContext("2d");
   if (!atlasContext) throw new Error("浏览器无法创建 UV 图集。");
   atlasContext.putImageData(
-    new ImageData(new Uint8ClampedArray(pixels), 64, 64),
+    new ImageData(new Uint8ClampedArray(pixels), size, size),
     0,
     0,
   );
@@ -41,7 +43,11 @@ export async function appendUVAtlas(
   context.fillStyle = "#244137";
   context.font = "600 15px sans-serif";
   context.textBaseline = "middle";
-  context.fillText("64×64 UV 图集", capture.width + 10, labelHeight / 2);
+  context.fillText(
+    `${size}×${size} UV 图集`,
+    capture.width + 10,
+    labelHeight / 2,
+  );
 
   return {
     base64: output.toDataURL("image/png").split(",")[1] ?? "",

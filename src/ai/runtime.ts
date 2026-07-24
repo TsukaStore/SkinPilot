@@ -2,7 +2,7 @@ import {
   captureSkinContactSheet,
   setPreviewCommand,
 } from "../components/preview/captureService";
-import type { SkinModel, SkinOperation } from "../skin/types";
+import type { SkinModel, SkinOperation, SkinSize } from "../skin/types";
 import { useSkinStore } from "../store/skin-store";
 import { appendUVAtlas } from "./contactSheet";
 import type {
@@ -19,6 +19,7 @@ export type ApplyOperationsResult = {
 export type SkinAgentRuntime = {
   getRevision: () => number;
   getModelType: () => SkinModel;
+  getSkinSize: () => SkinSize;
   getPixels: () => Uint8ClampedArray;
   beginTransaction: () => void;
   commitTransaction: () => void;
@@ -37,6 +38,7 @@ export function createBrowserSkinRuntime(): SkinAgentRuntime {
   return {
     getRevision: () => state().document.revision,
     getModelType: () => state().document.model,
+    getSkinSize: () => state().document.size,
     getPixels: () => new Uint8ClampedArray(state().document.pixels),
     beginTransaction: () => {
       state().beginAiTransaction();
@@ -71,7 +73,11 @@ export function createBrowserSkinRuntime(): SkinAgentRuntime {
         height: captured.height,
       };
       return options.includeUV
-        ? appendUVAtlas(normalized, state().document.pixels)
+        ? appendUVAtlas(
+            normalized,
+            state().document.pixels,
+            state().document.size,
+          )
         : normalized;
     },
     setPreview: (command) => {

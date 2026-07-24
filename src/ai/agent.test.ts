@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { MockLanguageModelV4 } from "ai/test";
 import { createSkinAgent, repairSkinToolCall } from "./agent";
 import type { SkinModel } from "../skin/types";
@@ -11,6 +11,7 @@ function createRuntime(): SkinAgentRuntime {
   return {
     getRevision: vi.fn(() => 7),
     getModelType: vi.fn<() => SkinModel>(() => "classic"),
+    getSkinSize: vi.fn(() => 64 as const),
     getPixels: vi.fn(() => new Uint8ClampedArray(64 * 64 * 4)),
     beginTransaction: vi.fn(),
     commitTransaction: vi.fn(),
@@ -85,15 +86,18 @@ describe("SkinPilot AI 工具循环基础", () => {
     expect(runtime.applyOperations).toHaveBeenCalledOnce();
   });
 
-  it("在连续工具调用时严格停在 10 个自主步骤", async () => {
+  it("不再施加固定步数上限，可持续完成超过 10 次工具调用", async () => {
     const runtime = createRuntime();
     const model = new MockLanguageModelV4({
-      doGenerate: Array.from({ length: 12 }, (_, index) =>
-        toolCallResult(`inspect-${index}`, "inspectSkin", {
-          views: ["front"],
-          includeUV: false,
-        }),
-      ),
+      doGenerate: [
+        ...Array.from({ length: 12 }, (_, index) =>
+          toolCallResult(`inspect-${index}`, "inspectSkin", {
+            views: ["front"],
+            includeUV: false,
+          }),
+        ),
+        textResult("检查完成。"),
+      ],
     });
     const agent = createSkinAgent({
       connection: createTestConnection(),
@@ -103,9 +107,10 @@ describe("SkinPilot AI 工具循环基础", () => {
 
     const result = await agent.generate({ prompt: "持续检查" });
 
-    expect(result.steps).toHaveLength(10);
-    expect(model.doGenerateCalls).toHaveLength(10);
-    expect(runtime.captureContactSheet).toHaveBeenCalledTimes(10);
+    expect(result.steps.length).toBeGreaterThan(10);
+    expect(model.doGenerateCalls).toHaveLength(13);
+    expect(runtime.captureContactSheet).toHaveBeenCalledTimes(12);
+    expect(result.text).toContain("检查完成");
   });
 
   it("检查结果通过 toModelOutput 作为 PNG 文件返回", async () => {
@@ -178,6 +183,7 @@ describe("SkinPilot AI 工具循环基础", () => {
     const bodies: Array<{
       input?: unknown;
       messages?: Array<{ role?: string; content?: unknown }>;
+      reasoning_effort?: string;
     }> = [];
     const authorization: string[] = [];
     let requestIndex = 0;
@@ -231,6 +237,8 @@ describe("SkinPilot AI 工具循环基础", () => {
           apiKey: "custom-secret",
           baseURL: "https://models.example/v1",
           modelId: "vision-tools",
+          reasoningEnabled: true,
+          reasoningEffort: "high",
         },
         runtime: createRuntime(),
       });
@@ -260,6 +268,7 @@ describe("SkinPilot AI 工具循环基础", () => {
       "https://models.example/v1/chat/completions",
     ]);
     expect(bodies.every((body) => body.input === undefined)).toBe(true);
+    expect(bodies.every((body) => body.reasoning_effort === "high")).toBe(true);
     expect(authorization).toEqual([
       "Bearer custom-secret",
       "Bearer custom-secret",
@@ -278,6 +287,7 @@ describe("SkinPilot AI 工具循环基础", () => {
       messages?: unknown;
       model?: string;
       parallel_tool_calls?: boolean;
+      reasoning?: { effort?: string; summary?: string };
       store?: boolean;
     }> = [];
     const authorization: string[] = [];
@@ -309,6 +319,8 @@ describe("SkinPilot AI 工具循环基础", () => {
           apiKey: "openai-secret",
           baseURL: "https://responses.example/v1/",
           modelId: "gpt-5.6-terra",
+          reasoningEnabled: true,
+          reasoningEffort: "max",
         },
         runtime: createRuntime(),
       });
@@ -328,6 +340,12 @@ describe("SkinPilot AI 工具循环基础", () => {
       true,
     );
     expect(bodies.every((body) => body.model === "gpt-5.6-terra")).toBe(true);
+    expect(
+      bodies.every(
+        (body) =>
+          body.reasoning?.effort === "max" && body.reasoning.summary === "auto",
+      ),
+    ).toBe(true);
     expect(bodies.every((body) => body.messages === undefined)).toBe(true);
     const inspectionOutput = bodies[1]?.input?.find(
       (item) => item.type === "function_call_output",
@@ -344,6 +362,83 @@ describe("SkinPilot AI 工具循环基础", () => {
       "Bearer openai-secret",
     ]);
     expect(JSON.stringify(bodies)).not.toContain("openai-secret");
+  });
+
+  it("关闭思考时让 Responses API 明确使用 none 且不请求摘要", async () => {
+    let body: {
+      reasoning?: { effort?: string; summary?: string };
+    } = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (_input, init) => {
+        body = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify(responsesText("已按不思考模式完成。")),
+          { headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    try {
+      const agent = createSkinAgent({
+        connection: {
+          kind: "openai-responses",
+          apiKey: "openai-secret",
+          baseURL: "https://responses.example/v1",
+          modelId: "gpt-5.6-terra",
+          reasoningEnabled: false,
+          reasoningEffort: "high",
+        },
+        runtime: createRuntime(),
+      });
+      await agent.generate({ prompt: "直接完成" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(body.reasoning).toEqual({ effort: "none" });
+  });
+
+  it("关闭思考时让兼容端点收到 reasoning_effort none", async () => {
+    let body: { reasoning_effort?: string } = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (_input, init) => {
+        body = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({
+            id: "response-no-reasoning",
+            model: "vision-tools",
+            choices: [
+              {
+                message: { role: "assistant", content: "已完成。" },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+          { headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    try {
+      const agent = createSkinAgent({
+        connection: {
+          kind: "custom",
+          apiKey: "custom-secret",
+          baseURL: "https://models.example/v1",
+          modelId: "vision-tools",
+          reasoningEnabled: false,
+          reasoningEffort: "high",
+        },
+        runtime: createRuntime(),
+      });
+      await agent.generate({ prompt: "直接完成" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(body.reasoning_effort).toBe("none");
   });
 
   it("修正常见的旧参数别名", () => {
