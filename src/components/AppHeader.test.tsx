@@ -5,7 +5,14 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 import { createBlankSkin } from "../skin/document";
 import { exportSkinPng } from "../skin/png";
 import { resetSkinStoreForTests, useSkinStore } from "../store/skinStore";
@@ -21,6 +28,10 @@ describe("AppHeader", () => {
     });
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("imports a PNG and infers its model instead of forcing the old model", async () => {
     const png = await exportSkinPng(createBlankSkin("slim"));
     Object.defineProperty(png, "name", { value: "alex.png" });
@@ -32,6 +43,55 @@ describe("AppHeader", () => {
 
     await waitFor(() =>
       expect(useSkinStore.getState().document.model).toBe("slim"),
+    );
+  });
+
+  it("imports a Java player skin by player ID", async () => {
+    const png = await exportSkinPng(createBlankSkin("slim"));
+    const textureMetadata = btoa(
+      JSON.stringify({
+        textures: { SKIN: { metadata: { model: "slim" } } },
+      }),
+    );
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              player: {
+                username: "Test_Player",
+                skin_texture:
+                  "https://textures.minecraft.net/texture/abcdef123456",
+                properties: [{ name: "textures", value: textureMetadata }],
+              },
+            },
+          }),
+          { headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(png, { headers: { "Content-Type": "image/png" } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const onNotify = vi.fn();
+    render(<AppHeader onNotify={onNotify} />);
+
+    fireEvent.click(screen.getByLabelText("导入"));
+    fireEvent.change(screen.getByLabelText("Java 版玩家 ID 或 UUID"), {
+      target: { value: "Test_Player" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "获取 Java 版玩家皮肤" }),
+    );
+
+    await waitFor(() =>
+      expect(useSkinStore.getState().document.model).toBe("slim"),
+    );
+    expect(onNotify).toHaveBeenCalledWith(
+      "已导入 Test_Player 的 Java 版皮肤",
+      "success",
     );
   });
 

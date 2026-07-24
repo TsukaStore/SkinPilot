@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { exportCurrentProject } from "../project/projectBundle";
 import { exportBedrockSkinPack } from "../skin/bedrockPack";
 import { useProjectLibraryStore } from "../store/project-library-store";
@@ -17,6 +17,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
   const document = useSkinStore((state) => state.document);
   const newBlank = useSkinStore((state) => state.newBlank);
   const newDefault = useSkinStore((state) => state.newDefault);
+  const importJavaPlayer = useSkinStore((state) => state.importJavaPlayer);
   const importPng = useSkinStore((state) => state.importPng);
   const exportPng = useSkinStore((state) => state.exportPng);
   const isAiRunning = useSkinStore((state) => state.isAiRunning);
@@ -25,6 +26,9 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
   const setAutosaveEnabled = useSkinStore((state) => state.setAutosaveEnabled);
   const pngInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
+  const playerIdInputId = useId();
+  const [playerId, setPlayerId] = useState("");
+  const [isImportingPlayer, setIsImportingPlayer] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isManualSaving, setIsManualSaving] = useState(false);
   const [openMenu, setOpenMenu] = useState<
@@ -103,6 +107,27 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
       closeMenus();
     }
   };
+
+  const importPlayer = async () => {
+    const submittedId = playerId.trim();
+    if (!submittedId) return;
+    setIsImportingPlayer(true);
+    try {
+      const username = await importJavaPlayer(submittedId);
+      setPlayerId(username);
+      onNotify(`已导入 ${username} 的 Java 版皮肤`, "success");
+      closeMenus();
+    } catch (error) {
+      onNotify(
+        error instanceof Error ? error.message : "Java 版玩家皮肤导入失败",
+        "error",
+      );
+    } finally {
+      setIsImportingPlayer(false);
+    }
+  };
+
+  const isDocumentReplacementBlocked = isAiRunning || isImportingPlayer;
 
   const draftStatusCopy = {
     loading: "正在恢复项目",
@@ -267,16 +292,16 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
         <details
           className={styles.newMenu}
           data-topbar-menu=""
-          aria-disabled={isAiRunning}
+          aria-disabled={isDocumentReplacementBlocked}
           open={openMenu === "new"}
           onToggle={handleMenuToggle("new")}
         >
           <summary
             className={cx(ui.button, styles.topbarButton)}
-            aria-disabled={isAiRunning}
+            aria-disabled={isDocumentReplacementBlocked}
             aria-label="新建皮肤"
             onClick={(event) => {
-              if (isAiRunning) event.preventDefault();
+              if (isDocumentReplacementBlocked) event.preventDefault();
             }}
           >
             <Icon name="plus" />
@@ -285,7 +310,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
           <div className={styles.newMenuPopover} data-testid="new-skin-menu">
             <button
               type="button"
-              disabled={isAiRunning}
+              disabled={isDocumentReplacementBlocked}
               onClick={() => {
                 newBlank(undefined, 64);
                 closeMenus();
@@ -303,7 +328,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
             </button>
             <button
               type="button"
-              disabled={isAiRunning}
+              disabled={isDocumentReplacementBlocked}
               onClick={() => {
                 newBlank(undefined, 128);
                 closeMenus();
@@ -321,7 +346,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
             </button>
             <button
               type="button"
-              disabled={isAiRunning}
+              disabled={isDocumentReplacementBlocked}
               onClick={() => {
                 newDefault("classic");
                 closeMenus();
@@ -339,7 +364,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
             </button>
             <button
               type="button"
-              disabled={isAiRunning}
+              disabled={isDocumentReplacementBlocked}
               onClick={() => {
                 newDefault("slim");
                 closeMenus();
@@ -364,7 +389,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
           type="file"
           accept="image/png,.png"
           aria-label="导入 PNG 皮肤"
-          disabled={isAiRunning}
+          disabled={isDocumentReplacementBlocked}
           onChange={(event) => void importPngFile(event.target.files?.[0])}
         />
         <input
@@ -373,7 +398,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
           type="file"
           accept="application/json,.json,.skinpilot.json"
           aria-label="导入 SkinPilot 项目"
-          disabled={isAiRunning}
+          disabled={isDocumentReplacementBlocked}
           onChange={(event) => void importProjectFile(event.target.files?.[0])}
         />
 
@@ -395,10 +420,52 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
             <Icon name="upload" />
             <span className={styles.topbarActionLabel}>导入</span>
           </summary>
-          <div className={styles.newMenuPopover}>
+          <div className={cx(styles.newMenuPopover, styles.importMenuPopover)}>
+            <form
+              className={styles.playerImportForm}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void importPlayer();
+              }}
+            >
+              <div className={styles.playerImportHeading}>
+                <label htmlFor={playerIdInputId}>Java 版玩家 ID</label>
+                <small>玩家名或 UUID</small>
+              </div>
+              <div className={styles.playerImportControls}>
+                <input
+                  id={playerIdInputId}
+                  type="text"
+                  value={playerId}
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={36}
+                  placeholder="例如 Notch"
+                  aria-label="Java 版玩家 ID 或 UUID"
+                  disabled={isDocumentReplacementBlocked}
+                  onChange={(event) => setPlayerId(event.target.value)}
+                />
+                <button
+                  className={cx(ui.button, ui.buttonClay, ui.buttonSmall)}
+                  type="submit"
+                  aria-label={
+                    isImportingPlayer
+                      ? "正在获取 Java 版玩家皮肤"
+                      : "获取 Java 版玩家皮肤"
+                  }
+                  disabled={isDocumentReplacementBlocked || !playerId.trim()}
+                >
+                  {isImportingPlayer ? "查询中" : "获取"}
+                </button>
+              </div>
+              <small className={styles.playerImportSource}>
+                资料经 PlayerDB 查询，纹理由 Minecraft 提供
+              </small>
+            </form>
             <button
               type="button"
-              disabled={isAiRunning}
+              disabled={isDocumentReplacementBlocked}
               onClick={() => pngInputRef.current?.click()}
             >
               <span>
@@ -408,7 +475,7 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
             </button>
             <button
               type="button"
-              disabled={isAiRunning}
+              disabled={isDocumentReplacementBlocked}
               onClick={() => projectInputRef.current?.click()}
             >
               <span>

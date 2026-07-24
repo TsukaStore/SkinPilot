@@ -14,6 +14,7 @@ import {
   documentsEqual,
 } from "../skin/document";
 import { createDefaultSkin } from "../skin/defaultSkins";
+import { fetchJavaPlayerSkin } from "../skin/javaPlayerSkin";
 import { applySkinOperations } from "../skin/operations";
 import { exportSkinPng, importSkinPng } from "../skin/png";
 import type {
@@ -124,6 +125,7 @@ export interface SkinStoreState {
   loadDocument(document: SkinDocument): void;
   newBlank(model?: SkinModel, size?: SkinSize): void;
   newDefault(model?: SkinModel, size?: SkinSize): void;
+  importJavaPlayer(playerId: string): Promise<string>;
   importPng(blob: Blob, model?: SkinModel): Promise<void>;
   exportPng(): Promise<Blob>;
   hydrateDraft(): Promise<boolean>;
@@ -330,6 +332,23 @@ export const useSkinStore = create<SkinStoreState>((set, get) => ({
     get().loadDocument(createBlankSkin(model, size)),
   newDefault: (model = get().document.model, size = get().document.size) =>
     get().loadDocument(createDefaultSkin(model, size)),
+  importJavaPlayer: async (playerId) => {
+    const initialDocument = get().document;
+    const initialProjectId = useProjectLibraryStore.getState().activeProjectId;
+    if (get().isAiRunning)
+      throw new Error("AI 正在绘制，请先停止后再替换当前皮肤。");
+    const skin = await fetchJavaPlayerSkin(playerId);
+    if (
+      get().document !== initialDocument ||
+      useProjectLibraryStore.getState().activeProjectId !== initialProjectId
+    ) {
+      throw new Error(
+        "查询期间当前皮肤或项目已发生变化，已保留你的编辑，请重新导入。",
+      );
+    }
+    get().loadDocument(skin.document);
+    return skin.username;
+  },
   importPng: async (blob, model) =>
     get().loadDocument(await importSkinPng(blob, model)),
   exportPng: () => exportSkinPng(get().document),

@@ -2,6 +2,7 @@ export * from "./color";
 export * from "./bedrockPack";
 export * from "./defaultSkins";
 export * from "./document";
+export * from "./javaPlayerSkin";
 export * from "./operations";
 export * from "./png";
 export * from "./query";

@@ -33,6 +33,7 @@ pnpm test:e2e      # Playwright
 - Responses API 默认连接 OpenAI 官方 Base URL，也可改为兼容端点，并显式设置 `store: false`；另一种连接方式使用 OpenAI-compatible Chat Completions。
 - AI 检查时会把多角度皮肤联系表发送到所选模型服务；手工编辑本身不会上传数据。
 - PNG 导入覆盖 64×32、64×64、128×128，支持 Classic/Slim 与基础层/外层；导出保持原始 RGBA 尺寸，也可生成带体型元数据的基岩版 `.mcpack`。
+- 通过 Java 玩家名或 UUID 导入时，公开玩家标识会发送给 PlayerDB 查询，皮肤 PNG 仅从 Minecraft 官方纹理域名下载。
 - 支持导出/导入完整项目包（皮肤、编辑器状态、撤销栈、对话历史；不含 API Key）。
 
 生产构建产物位于 `dist/`，可部署到任意静态托管服务。
