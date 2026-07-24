@@ -2,8 +2,11 @@ import type { SkinDocument, SkinModel, SurfaceRef } from "../skin/types";
 import { exportSkinPng, importSkinPng } from "../skin/png";
 
 const DATABASE_NAME = "skinpilot";
-const DATABASE_VERSION = 1;
+/** Keep in sync with projects.ts — all stores share one DB. */
+const DATABASE_VERSION = 3;
 const STORE_NAME = "drafts";
+const WORKSPACE_STORE = "workspace";
+const PROJECTS_STORE = "projects";
 export const DRAFT_KEY = "draft-v1";
 
 export interface DraftMetadata {
@@ -142,6 +145,7 @@ export function createDraftAutosaver(
         document: {
           pixels: new Uint8ClampedArray(document.pixels),
           model: document.model,
+          size: document.size,
           revision: document.revision,
         },
         metadata: sanitizeMetadata(metadata),
@@ -196,6 +200,10 @@ function openDatabase(): Promise<IDBDatabase> {
       const database = request.result;
       if (!database.objectStoreNames.contains(STORE_NAME))
         database.createObjectStore(STORE_NAME, { keyPath: "id" });
+      if (!database.objectStoreNames.contains(WORKSPACE_STORE))
+        database.createObjectStore(WORKSPACE_STORE, { keyPath: "id" });
+      if (!database.objectStoreNames.contains(PROJECTS_STORE))
+        database.createObjectStore(PROJECTS_STORE, { keyPath: "id" });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () =>

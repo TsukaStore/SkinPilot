@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { createBlankSkin, getPixel, setPixel } from "../skin/document";
 import {
   createDraftAutosaver,
@@ -11,8 +11,8 @@ describe("single local draft", () => {
   beforeEach(async () => deleteDraft());
 
   it("round-trips PNG pixels, model and safe editor metadata", async () => {
-    const document = createBlankSkin("slim");
-    setPixel(document.pixels, 12, 34, "#ABCDEF42");
+    const document = createBlankSkin("slim", 128);
+    setPixel(document.pixels, 112, 124, "#ABCDEF42");
     await saveDraft(document, {
       editorMode: "uv",
       activeLayer: "outer",
@@ -21,7 +21,8 @@ describe("single local draft", () => {
     const draft = await restoreDraft();
     expect(draft).not.toBeNull();
     expect(draft?.document.model).toBe("slim");
-    expect(getPixel(draft!.document, 12, 34)).toBe("#ABCDEF42");
+    expect(draft?.document.size).toBe(128);
+    expect(getPixel(draft!.document, 112, 124)).toBe("#ABCDEF42");
     expect(draft?.metadata.selectedSurface).toEqual({
       part: "leftArm",
       layer: "outer",
