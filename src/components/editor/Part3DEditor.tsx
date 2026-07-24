@@ -44,6 +44,8 @@ import { SKIN_FACES } from "../../skin/types";
 import { getSurfaceSize, surfaceToUv } from "../../skin/uv";
 import { useSkinStore } from "../../store/skinStore";
 import type { EditorTool } from "../../store/skin-store";
+import { cx } from "../../styles/cx";
+import ui from "../../styles/ui.module.css";
 import {
   part3dHitToSurfacePoint,
   sameSurface,
@@ -51,9 +53,8 @@ import {
   surfacePointsToPixelOperations,
   surfaceRectangle,
 } from "./part3d";
+import styles from "./EditorPanel.module.css";
 
-const SKIN_SIZE = 64;
-const SKIN_PIXEL_BYTES = SKIN_SIZE * SKIN_SIZE * 4;
 const CAMERA_TARGET = new Vector3(0, 0, 0);
 
 type PartView = "front" | "right" | "back" | "left" | "top" | "isometric";
@@ -175,8 +176,14 @@ export default function Part3DEditor({
         documentState.model,
         event.face?.materialIndex,
         event.uv,
+        documentState.size,
       ),
-    [activeLayer, documentState.model, selectedSurface.part],
+    [
+      activeLayer,
+      documentState.model,
+      documentState.size,
+      selectedSurface.part,
+    ],
   );
 
   const handlePointerDown = useCallback(
@@ -204,8 +211,11 @@ export default function Part3DEditor({
           point.x,
           point.y,
           state.document.model,
+          state.document.size,
         );
-        state.setColor(colorAt(state.document.pixels, uv.x, uv.y));
+        state.setColor(
+          colorAt(state.document.pixels, uv.x, uv.y, state.document.size),
+        );
         return;
       }
       if (state.tool === "fill") {
@@ -282,11 +292,11 @@ export default function Part3DEditor({
 
   if (!webGL2Available) {
     return (
-      <div className="part-3d-fallback" role="status">
+      <div className={styles.part3DFallback} role="status">
         <strong>这台设备无法打开部位 3D 绘制</strong>
         <span>可以继续使用六面展开模式精确编辑像素。</span>
         <button
-          className="button"
+          className={ui.button}
           onClick={() => useSkinStore.getState().setEditorMode("part")}
           type="button"
         >
@@ -302,13 +312,14 @@ export default function Part3DEditor({
         hoveredPoint.x,
         hoveredPoint.y,
         documentState.model,
+        documentState.size,
       )
     : null;
 
   return (
     <div
       aria-label={`${partLabel(selectedSurface.part)} 3D 像素绘制区`}
-      className="part-3d-editor"
+      className={styles.part3DEditor}
       data-orbit-mode={orbitMode ? "true" : "false"}
       data-testid="part-3d-editor"
       onContextMenu={(event) => event.preventDefault()}
@@ -326,7 +337,7 @@ export default function Part3DEditor({
           near: 0.1,
           position: [2.8, 1.8, 3.4],
         }}
-        className="part-3d-canvas"
+        className={styles.part3DCanvas}
         dpr={[1, 2]}
         gl={{ antialias: false, powerPreference: "high-performance" }}
       >
@@ -349,7 +360,7 @@ export default function Part3DEditor({
         />
       </Canvas>
 
-      <div aria-label="3D 交互方式" className="part-3d-mode" role="group">
+      <div aria-label="3D 交互方式" className={styles.part3DMode} role="group">
         <button
           aria-pressed={!orbitMode}
           onClick={() => onOrbitModeChange(false)}
@@ -366,7 +377,11 @@ export default function Part3DEditor({
         </button>
       </div>
 
-      <div aria-label="部位 3D 视角" className="part-3d-views" role="group">
+      <div
+        aria-label="部位 3D 视角"
+        className={styles.part3DViews}
+        role="group"
+      >
         {PART_VIEW_OPTIONS.map((item) => (
           <button
             aria-label={item.label}
@@ -380,10 +395,13 @@ export default function Part3DEditor({
         ))}
       </div>
 
-      <span className="part-3d-hint">
+      <span className={styles.part3DHint}>
         {orbitMode ? "拖动旋转 · 滚轮或双指缩放" : "左键或单指绘制 · 右键旋转"}
       </span>
-      <span className="coordinate-readout part-3d-coordinate">
+      <span
+        className={cx(styles.coordinateReadout, styles.part3DCoordinate)}
+        data-testid="part-3d-coordinate"
+      >
         {currentUv
           ? `${FACE_LABELS[hoveredPoint!.surface.face]} · UV ${String(currentUv.x).padStart(2, "0")}:${String(currentUv.y).padStart(2, "0")}`
           : orbitMode
@@ -391,7 +409,7 @@ export default function Part3DEditor({
             : "悬停模型定位像素"}
       </span>
       {!activeLayerVisible ? (
-        <div className="part-3d-layer-warning" role="status">
+        <div className={styles.part3DLayerWarning} role="status">
           当前编辑层已隐藏，显示后才能落笔
         </div>
       ) : null}
@@ -445,8 +463,8 @@ function PartEditorScene({
       {otherLayerVisible ? (
         <PartLayerMesh
           documentState={documentState}
-          ghost
           layer={otherLayer}
+          passive
           part={part}
           texture={texture}
         />
@@ -466,9 +484,14 @@ function PartEditorScene({
         layer={activeLayer}
         model={documentState.model}
         part={part}
+        size={documentState.size}
       />
       {hoveredPoint && activeLayerVisible && !orbitMode ? (
-        <PixelMarker dimensions={dimensions} point={hoveredPoint} />
+        <PixelMarker
+          dimensions={dimensions}
+          point={hoveredPoint}
+          size={documentState.size}
+        />
       ) : null}
       <PartCameraRig
         dimensions={dimensions}
@@ -481,7 +504,6 @@ function PartEditorScene({
 
 interface PartLayerMeshProps {
   documentState: SkinDocument;
-  ghost?: boolean;
   hidden?: boolean;
   layer: SkinLayer;
   onPointerDown?: (event: ThreeEvent<PointerEvent>) => void;
@@ -489,12 +511,12 @@ interface PartLayerMeshProps {
   onPointerMove?: (event: ThreeEvent<PointerEvent>) => void;
   onPointerUp?: (event: ThreeEvent<PointerEvent>) => void;
   part: SurfaceRef["part"];
+  passive?: boolean;
   texture: CanvasTexture;
 }
 
 function PartLayerMesh({
   documentState,
-  ghost = false,
   hidden = false,
   layer,
   onPointerDown,
@@ -502,6 +524,7 @@ function PartLayerMesh({
   onPointerMove,
   onPointerUp,
   part,
+  passive = false,
   texture,
 }: PartLayerMeshProps) {
   const inflate = layerInflate(part, layer);
@@ -509,27 +532,28 @@ function PartLayerMesh({
     const dimensions = getSkinPartDimensions(part, documentState.model);
     return createSkinBoxGeometry(
       dimensions,
-      getSkinTextureBox(part, layer, documentState.model),
+      getSkinTextureBox(part, layer, documentState.model, documentState.size),
       inflate,
+      documentState.size,
     );
-  }, [documentState.model, inflate, layer, part]);
+  }, [documentState.model, documentState.size, inflate, layer, part]);
   const materials = useMemo(
     () =>
       Array.from({ length: 6 }, (_, materialIndex) => {
         const material = new MeshStandardMaterial({
-          alphaTest: ghost || hidden ? 0 : 0.002,
+          alphaTest: hidden ? 0 : 0.002,
           color: hidden ? "#b7d9df" : "#ffffff",
-          depthWrite: !ghost,
+          depthWrite: !hidden,
           map: hidden ? null : texture,
           metalness: 0,
-          opacity: hidden ? 0.18 : ghost ? 0.28 : 1,
+          opacity: hidden ? 0.18 : 1,
           roughness: 0.92,
           transparent: true,
         });
         material.name = `${part}-${layer}-${materialIndex}`;
         return material;
       }),
-    [ghost, hidden, layer, part, texture],
+    [hidden, layer, part, texture],
   );
 
   useEffect(
@@ -548,11 +572,11 @@ function PartLayerMesh({
       onPointerLeave={onPointerLeave}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      raycast={ghost ? () => undefined : undefined}
-      renderOrder={ghost ? 1 : 2}
+      raycast={passive ? () => undefined : undefined}
+      renderOrder={layer === "inner" ? 1 : 2}
     >
       <Edges
-        color={ghost ? "#71949a" : "#d95f35"}
+        color={passive ? "#71949a" : "#d95f35"}
         scale={1.006}
         threshold={15}
       />
@@ -564,14 +588,16 @@ function PartPixelGrid({
   layer,
   model,
   part,
+  size,
 }: {
   layer: SkinLayer;
   model: SkinDocument["model"];
   part: SurfaceRef["part"];
+  size: SkinDocument["size"];
 }) {
   const geometry = useMemo(
-    () => createPixelGridGeometry(part, layer, model),
-    [layer, model, part],
+    () => createPixelGridGeometry(part, layer, model, size),
+    [layer, model, part, size],
   );
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
@@ -589,14 +615,17 @@ function PartPixelGrid({
 function PixelMarker({
   dimensions,
   point,
+  size,
 }: {
   dimensions: SkinPartDimensions;
   point: SurfacePoint;
+  size: SkinDocument["size"];
 }) {
   const marker = pixelMarkerTransform(
     point,
     dimensions,
     layerInflate(point.surface.part, point.surface.layer),
+    size,
   );
   return (
     <mesh
@@ -677,10 +706,10 @@ function PartCameraRig({
 function useSkinTexture(documentState: SkinDocument): CanvasTexture {
   const canvas = useMemo(() => {
     const nextCanvas = document.createElement("canvas");
-    nextCanvas.width = SKIN_SIZE;
-    nextCanvas.height = SKIN_SIZE;
+    nextCanvas.width = documentState.size;
+    nextCanvas.height = documentState.size;
     return nextCanvas;
-  }, []);
+  }, [documentState.size]);
   const texture = useMemo(() => {
     const nextTexture = new CanvasTexture(canvas);
     nextTexture.colorSpace = SRGBColorSpace;
@@ -693,12 +722,26 @@ function useSkinTexture(documentState: SkinDocument): CanvasTexture {
 
   useLayoutEffect(() => {
     const context = canvas.getContext("2d");
-    if (!context || documentState.pixels.length !== SKIN_PIXEL_BYTES) return;
-    const imageData = context.createImageData(SKIN_SIZE, SKIN_SIZE);
+    if (
+      !context ||
+      documentState.pixels.length !==
+        documentState.size * documentState.size * 4
+    )
+      return;
+    const imageData = context.createImageData(
+      documentState.size,
+      documentState.size,
+    );
     imageData.data.set(documentState.pixels);
     context.putImageData(imageData, 0, 0);
     texture.needsUpdate = true;
-  }, [canvas, documentState.pixels, documentState.revision, texture]);
+  }, [
+    canvas,
+    documentState.pixels,
+    documentState.revision,
+    documentState.size,
+    texture,
+  ]);
 
   useEffect(() => () => texture.dispose(), [texture]);
   return texture;
@@ -706,14 +749,24 @@ function useSkinTexture(documentState: SkinDocument): CanvasTexture {
 
 function fillSurface(start: SurfacePoint): void {
   const state = useSkinStore.getState();
-  const size = getSurfaceSize(start.surface, state.document.model);
+  const size = getSurfaceSize(
+    start.surface,
+    state.document.model,
+    state.document.size,
+  );
   const startUv = surfaceToUv(
     start.surface,
     start.x,
     start.y,
     state.document.model,
+    state.document.size,
   );
-  const target = colorAt(state.document.pixels, startUv.x, startUv.y);
+  const target = colorAt(
+    state.document.pixels,
+    startUv.x,
+    startUv.y,
+    state.document.size,
+  );
   const queue: SurfacePoint[] = [start];
   const connected: SurfacePoint[] = [];
   const visited = new Set<string>();
@@ -736,8 +789,12 @@ function fillSurface(start: SurfacePoint): void {
       point.x,
       point.y,
       state.document.model,
+      state.document.size,
     );
-    if (colorAt(state.document.pixels, uv.x, uv.y) !== target) continue;
+    if (
+      colorAt(state.document.pixels, uv.x, uv.y, state.document.size) !== target
+    )
+      continue;
     connected.push(point);
     queue.push(
       { ...point, x: point.x - 1 },
@@ -761,12 +818,18 @@ function applySurfacePoints(points: readonly SurfacePoint[], color: RgbaHex) {
     state.brushSize,
     state.mirror,
     color,
+    state.document.size,
   );
   if (operations.length > 0) state.applyOperations(operations, "manual");
 }
 
-function colorAt(pixels: Uint8ClampedArray, x: number, y: number): RgbaHex {
-  const offset = (y * SKIN_SIZE + x) * 4;
+function colorAt(
+  pixels: Uint8ClampedArray,
+  x: number,
+  y: number,
+  size: SkinDocument["size"],
+): RgbaHex {
+  const offset = (y * size + x) * 4;
   return `#${[
     pixels[offset],
     pixels[offset + 1],
@@ -827,6 +890,7 @@ function createPixelGridGeometry(
   part: SurfaceRef["part"],
   layer: SkinLayer,
   model: SkinDocument["model"],
+  skinSize: SkinDocument["size"],
 ): BufferGeometry {
   const dimensions = getSkinPartDimensions(part, model);
   const inflate = layerInflate(part, layer);
@@ -834,7 +898,7 @@ function createPixelGridGeometry(
 
   for (const face of SKIN_FACES) {
     const surface = { part, layer, face } satisfies SurfaceRef;
-    const size = getSurfaceSize(surface, model);
+    const size = getSurfaceSize(surface, model, skinSize);
     for (let x = 1; x < size.width; x += 1) {
       positions.push(
         ...surfaceBoundaryPosition(face, x, 0, size, dimensions, inflate),
@@ -872,6 +936,7 @@ function pixelMarkerTransform(
   point: SurfacePoint,
   dimensions: SkinPartDimensions,
   inflate: number,
+  skinSize: SkinDocument["size"],
 ): {
   height: number;
   position: [number, number, number];
@@ -881,6 +946,7 @@ function pixelMarkerTransform(
   const size = getSurfaceSize(
     point.surface,
     useSkinStore.getState().document.model,
+    skinSize,
   );
   const position = surfaceBoundaryPosition(
     point.surface.face,

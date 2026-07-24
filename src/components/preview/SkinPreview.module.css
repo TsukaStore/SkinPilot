@@ -1,4 +1,4 @@
-.skin-preview {
+.skinPreview {
   --preview-ink: var(--ink, #253126);
   --preview-cream: var(--cream, #fff7e8);
   --preview-sky: var(--sky, #ccecff);
@@ -27,8 +27,8 @@
   );
 }
 
-.skin-preview::before,
-.skin-preview::after {
+.skinPreview::before,
+.skinPreview::after {
   position: absolute;
   z-index: 0;
   content: "";
@@ -36,7 +36,7 @@
   background: color-mix(in srgb, var(--preview-cream) 90%, var(--preview-sky));
 }
 
-.skin-preview::before {
+.skinPreview::before {
   top: 2.25rem;
   left: 8%;
   width: 3.25rem;
@@ -45,7 +45,7 @@
     color-mix(in srgb, var(--preview-cream) 90%, var(--preview-sky));
 }
 
-.skin-preview::after {
+.skinPreview::after {
   top: 5.25rem;
   right: 9%;
   width: 2.4rem;
@@ -54,7 +54,7 @@
     color-mix(in srgb, var(--preview-cream) 90%, var(--preview-sky));
 }
 
-.skin-preview__canvas {
+.canvas {
   position: absolute !important;
   inset: 0;
   z-index: 1;
@@ -63,7 +63,7 @@
   touch-action: none;
 }
 
-.skin-preview__badge {
+.badge {
   position: absolute;
   z-index: 3;
   top: 0.75rem;
@@ -80,7 +80,7 @@
   box-shadow: 3px 3px 0 color-mix(in srgb, var(--preview-ink) 18%, transparent);
 }
 
-.skin-preview__controls {
+.controls {
   position: absolute;
   z-index: 4;
   right: 0.75rem;
@@ -93,8 +93,8 @@
   pointer-events: none;
 }
 
-.skin-preview__view-buttons,
-.skin-preview__mode-buttons {
+.viewButtons,
+.modeButtons {
   display: flex;
   gap: 0.28rem;
   padding: 0.3rem;
@@ -104,7 +104,7 @@
   pointer-events: auto;
 }
 
-.skin-preview__button {
+.button {
   min-width: 2rem;
   min-height: 2rem;
   padding: 0.28rem 0.42rem;
@@ -117,11 +117,11 @@
   cursor: pointer;
 }
 
-.skin-preview__button:hover {
+.button:hover {
   background: color-mix(in srgb, var(--preview-sky) 60%, var(--preview-cream));
 }
 
-.skin-preview__button[aria-pressed="true"] {
+.button[aria-pressed="true"] {
   background: color-mix(
     in srgb,
     var(--preview-grass) 24%,
@@ -132,12 +132,12 @@
     color-mix(in srgb, var(--preview-ink) 30%, transparent);
 }
 
-.skin-preview__button:focus-visible {
+.button:focus-visible {
   outline: 3px solid var(--preview-clay);
   outline-offset: 2px;
 }
 
-.skin-preview__unsupported {
+.unsupported {
   position: absolute;
   z-index: 5;
   inset: 0;
@@ -149,13 +149,13 @@
   text-align: center;
 }
 
-.skin-preview__unsupported strong {
+.unsupported strong {
   display: block;
   margin-bottom: 0.4rem;
   font-size: 1.1rem;
 }
 
-.skin-preview__unsupported p {
+.unsupported p {
   max-width: 26rem;
   margin: 0;
   color: color-mix(in srgb, var(--preview-ink) 72%, var(--preview-cream));
@@ -163,27 +163,42 @@
 }
 
 @container (max-width: 30rem) {
-  .skin-preview__controls {
+  .controls {
     align-items: flex-end;
   }
 
-  .skin-preview__view-buttons {
+  .viewButtons {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
   }
 
-  .skin-preview__mode-buttons {
+  .modeButtons {
     flex-direction: column;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .skin-preview *,
-  .skin-preview *::before,
-  .skin-preview *::after {
+  .skinPreview *,
+  .skinPreview *::before,
+  .skinPreview *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+.embedded {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  min-height: 0;
+  border: 0;
+  clip-path: none;
+  background: transparent;
+}
+
+.embedded::before,
+.embedded::after {
+  display: none;
 }

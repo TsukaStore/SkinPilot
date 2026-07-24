@@ -23,6 +23,9 @@ import type {
 } from "../../skin/types";
 import { useSkinStore } from "../../store/skinStore";
 import { Icon, type IconName } from "../ui/Icon";
+import { cx } from "../../styles/cx";
+import panel from "../../styles/panel.module.css";
+import styles from "./EditorPanel.module.css";
 
 const Part3DEditor = lazy(() => import("./Part3DEditor"));
 
@@ -71,8 +74,13 @@ interface LocalPoint {
   y: number;
 }
 
-function colorAt(pixels: Uint8ClampedArray, x: number, y: number): SkinColor {
-  const offset = (y * 64 + x) * 4;
+function colorAt(
+  pixels: Uint8ClampedArray,
+  x: number,
+  y: number,
+  size: 64 | 128,
+): SkinColor {
+  const offset = (y * size + x) * 4;
   return `#${[
     pixels[offset],
     pixels[offset + 1],
@@ -212,11 +220,11 @@ export function EditorPanel({
   const viewSize = useMemo(
     () =>
       editorMode === "uv"
-        ? { width: 64, height: 64 }
-        : getSurfaceSize(selectedSurface, document.model),
-    [document.model, editorMode, selectedSurface],
+        ? { width: document.size, height: document.size }
+        : getSurfaceSize(selectedSurface, document.model, document.size),
+    [document.model, document.size, editorMode, selectedSurface],
   );
-  const cellSize = editorMode === "uv" ? 8 : 18;
+  const cellSize = editorMode === "uv" ? 512 / document.size : 18;
 
   useEffect(() => setColorText(color), [color]);
 
@@ -237,9 +245,15 @@ export function EditorPanel({
   const localToUv = useCallback(
     (point: LocalPoint) => {
       if (editorMode === "uv") return point;
-      return surfaceToUv(selectedSurface, point.x, point.y, document.model);
+      return surfaceToUv(
+        selectedSurface,
+        point.x,
+        point.y,
+        document.model,
+        document.size,
+      );
     },
-    [document.model, editorMode, selectedSurface],
+    [document.model, document.size, editorMode, selectedSurface],
   );
 
   const addMirrorPoints = useCallback(
@@ -261,10 +275,11 @@ export function EditorPanel({
           point.y,
           document.model,
           activeLayer,
+          document.size,
         );
         const candidate = candidates[0];
         if (!candidate) {
-          mirrored.push({ x: 63 - point.x, y: point.y });
+          mirrored.push({ x: document.size - 1 - point.x, y: point.y });
           continue;
         }
         const surface: SurfaceRef = {
@@ -272,19 +287,27 @@ export function EditorPanel({
           layer: candidate.surface.layer,
           face: candidate.surface.face,
         };
-        const size = getSurfaceSize(surface, document.model);
+        const size = getSurfaceSize(surface, document.model, document.size);
         mirrored.push(
           surfaceToUv(
             surface,
             size.width - candidate.x - 1,
             candidate.y,
             document.model,
+            document.size,
           ),
         );
       }
       return [...points, ...mirrored];
     },
-    [activeLayer, document.model, editorMode, mirror, viewSize.width],
+    [
+      activeLayer,
+      document.model,
+      document.size,
+      editorMode,
+      mirror,
+      viewSize.width,
+    ],
   );
 
   const applyLocalPixels = useCallback(
@@ -366,8 +389,14 @@ export function EditorPanel({
         context.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
 
         if (editorMode === "uv") {
-          const value = colorAt(document.pixels, x, y);
-          const owners = uvToSurface(x, y, document.model);
+          const value = colorAt(document.pixels, x, y, document.size);
+          const owners = uvToSurface(
+            x,
+            y,
+            document.model,
+            undefined,
+            document.size,
+          );
           const visibleOwners = owners.filter(
             ({ surface }) =>
               (surface.layer === "inner" && showInner) ||
@@ -392,12 +421,9 @@ export function EditorPanel({
             )
               continue;
             const ref: SurfaceRef = { ...selectedSurface, layer };
-            const uv = surfaceToUv(ref, x, y, document.model);
-            const value = colorAt(document.pixels, uv.x, uv.y);
-            context.fillStyle = colorToRgba(
-              value,
-              layer === activeLayer ? 1 : 0.3,
-            );
+            const uv = surfaceToUv(ref, x, y, document.model, document.size);
+            const value = colorAt(document.pixels, uv.x, uv.y, document.size);
+            context.fillStyle = colorToRgba(value);
             context.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
           }
         }
@@ -427,10 +453,16 @@ export function EditorPanel({
           layer: activeLayer,
           face: "front",
         };
-        const size = getSurfaceSize(surface, document.model);
+        const size = getSurfaceSize(surface, document.model, document.size);
         const corners = [
-          surfaceToUv(surface, 0, 0, document.model),
-          surfaceToUv(surface, size.width - 1, size.height - 1, document.model),
+          surfaceToUv(surface, 0, 0, document.model, document.size),
+          surfaceToUv(
+            surface,
+            size.width - 1,
+            size.height - 1,
+            document.model,
+            document.size,
+          ),
         ];
         const left = Math.min(corners[0].x, corners[1].x) * cellSize;
         const top = Math.min(corners[0].y, corners[1].y) * cellSize;
@@ -475,6 +507,7 @@ export function EditorPanel({
     document.model,
     document.pixels,
     document.revision,
+    document.size,
     editorMode,
     keyboardAnchor,
     keyboardCursor,
@@ -557,13 +590,13 @@ export function EditorPanel({
   const performImmediateTool = (point: LocalPoint) => {
     if (tool === "eyedropper") {
       const uv = localToUv(point);
-      setColor(colorAt(document.pixels, uv.x, uv.y));
+      setColor(colorAt(document.pixels, uv.x, uv.y, document.size));
       return true;
     }
     if (tool === "fill") {
       const uv = localToUv(point);
       beginStroke();
-      const target = colorAt(document.pixels, uv.x, uv.y);
+      const target = colorAt(document.pixels, uv.x, uv.y, document.size);
       const visited = new Set<string>();
       const queue: LocalPoint[] = [point];
       const connected: LocalPoint[] = [];
@@ -582,7 +615,10 @@ export function EditorPanel({
         }
         visited.add(key);
         const currentUv = localToUv(current);
-        if (colorAt(document.pixels, currentUv.x, currentUv.y) !== target)
+        if (
+          colorAt(document.pixels, currentUv.x, currentUv.y, document.size) !==
+          target
+        )
           continue;
         connected.push(current);
         queue.push(
@@ -758,7 +794,7 @@ export function EditorPanel({
     if (performImmediateTool(point)) {
       setAnnouncement(
         tool === "eyedropper"
-          ? `已在${describePoint(point)}吸取颜色 ${colorAt(document.pixels, localToUv(point).x, localToUv(point).y)}`
+          ? `已在${describePoint(point)}吸取颜色 ${colorAt(document.pixels, localToUv(point).x, localToUv(point).y, document.size)}`
           : `已在${describePoint(point)}填充颜色`,
       );
       return;
@@ -801,17 +837,21 @@ export function EditorPanel({
   return (
     <section
       id="panel-draw"
-      className={`workspace-panel editor-panel${mobileActive ? " mobile-active" : ""}`}
+      className={cx(
+        panel.workspacePanel,
+        styles.editorPanel,
+        mobileActive && panel.mobileActive,
+      )}
       aria-label="像素编辑器"
     >
-      <header className="panel-heading">
-        <div className="panel-title-group">
-          <span className="panel-kicker">PIXEL BENCH</span>
-          <h2 className="panel-title">像素工作台</h2>
+      <header className={panel.panelHeading}>
+        <div className={panel.panelTitleGroup}>
+          <span className={panel.panelKicker}>PIXEL BENCH</span>
+          <h2 className={panel.panelTitle}>像素工作台</h2>
         </div>
-        <div className="mode-switch" aria-label="编辑视图">
+        <div className={panel.modeSwitch} aria-label="编辑视图">
           <button
-            className="segmented-button"
+            className={panel.segmentedButton}
             type="button"
             aria-pressed={editorMode === "part"}
             onClick={() => selectEditorMode("part")}
@@ -819,7 +859,7 @@ export function EditorPanel({
             部位展开
           </button>
           <button
-            className="segmented-button"
+            className={panel.segmentedButton}
             type="button"
             aria-pressed={editorMode === "part3d"}
             onClick={() => selectEditorMode("part3d")}
@@ -827,21 +867,24 @@ export function EditorPanel({
             部位 3D
           </button>
           <button
-            className="segmented-button"
+            className={panel.segmentedButton}
             type="button"
             aria-pressed={editorMode === "uv"}
             onClick={() => selectEditorMode("uv")}
           >
-            64×64 UV
+            {document.size}×{document.size} UV
           </button>
         </div>
       </header>
 
-      <div className="layer-popover" aria-label="图层可见性">
+      <div className={styles.layerPopover} aria-label="图层可见性">
         {(["inner", "outer"] as const).map((layer) => (
           <div
             key={layer}
-            className={`layer-toggle${activeLayer === layer ? " active-layer" : ""}`}
+            className={cx(
+              styles.layerToggle,
+              activeLayer === layer && styles.activeLayer,
+            )}
           >
             <input
               type="checkbox"
@@ -851,7 +894,7 @@ export function EditorPanel({
             />
             <button
               type="button"
-              className="undo-ai-button"
+              className={styles.undoAiButton}
               onClick={(event) => {
                 event.preventDefault();
                 setActiveLayer(layer);
@@ -863,12 +906,12 @@ export function EditorPanel({
         ))}
       </div>
 
-      <div className="editor-layout">
-        <aside className="tool-rail" aria-label="绘制工具">
+      <div className={styles.editorLayout}>
+        <aside className={styles.toolRail} aria-label="绘制工具">
           {TOOLS.map((item) => (
             <button
               key={item.value}
-              className="tool-button"
+              className={styles.toolButton}
               type="button"
               aria-label={`${item.label}（${item.key}）`}
               aria-pressed={tool === item.value}
@@ -880,9 +923,9 @@ export function EditorPanel({
               <Icon name={item.icon} />
             </button>
           ))}
-          <span className="tool-divider" />
+          <span className={styles.toolDivider} />
           <button
-            className="tool-button"
+            className={styles.toolButton}
             type="button"
             aria-label="水平镜像绘制"
             aria-pressed={mirror}
@@ -893,7 +936,7 @@ export function EditorPanel({
             <Icon name="mirror" />
           </button>
           <button
-            className="tool-button"
+            className={styles.toolButton}
             type="button"
             aria-label={
               editorMode === "part3d" ? "旋转 3D 部位" : "抓手平移画布"
@@ -909,9 +952,9 @@ export function EditorPanel({
           >
             <Icon name={editorMode === "part3d" ? "rotate" : "move"} />
           </button>
-          <span className="tool-divider" />
+          <span className={styles.toolDivider} />
           <button
-            className="tool-button"
+            className={styles.toolButton}
             type="button"
             aria-label="撤销"
             disabled={isAiRunning || history.length === 0}
@@ -920,7 +963,7 @@ export function EditorPanel({
             <Icon name="undo" />
           </button>
           <button
-            className="tool-button"
+            className={styles.toolButton}
             type="button"
             aria-label="重做"
             disabled={isAiRunning || future.length === 0}
@@ -930,11 +973,11 @@ export function EditorPanel({
           </button>
         </aside>
 
-        <div className="editor-main">
+        <div className={styles.editorMain}>
           {editorMode !== "uv" && (
-            <nav className="surface-nav" aria-label="皮肤部位与朝向">
+            <nav className={styles.surfaceNav} aria-label="皮肤部位与朝向">
               <select
-                className="pixel-select"
+                className={styles.pixelSelect}
                 aria-label="选择身体部位"
                 value={selectedSurface.part}
                 onChange={(event) =>
@@ -948,11 +991,11 @@ export function EditorPanel({
                 ))}
               </select>
               {editorMode === "part" ? (
-                <div className="face-tabs">
+                <div className={styles.faceTabs}>
                   {FACES.map((face) => (
                     <button
                       key={face.value}
-                      className="face-button"
+                      className={styles.faceButton}
                       type="button"
                       aria-pressed={selectedSurface.face === face.value}
                       onClick={() => updateSurface({ face: face.value })}
@@ -962,7 +1005,7 @@ export function EditorPanel({
                   ))}
                 </div>
               ) : (
-                <span className="part-3d-nav-hint">
+                <span className={styles.part3DNavHint}>
                   在模型表面落笔即可切换当前面
                 </span>
               )}
@@ -971,11 +1014,14 @@ export function EditorPanel({
 
           <div
             ref={stageRef}
-            className={`canvas-stage${editorMode === "part3d" ? " part-3d-stage" : ""}`}
+            className={cx(
+              styles.canvasStage,
+              editorMode === "part3d" && styles.part3DStage,
+            )}
           >
-            <span className="canvas-badge">
+            <span className={styles.canvasBadge} data-testid="canvas-badge">
               {editorMode === "uv"
-                ? `${activeLayer === "inner" ? "BASE" : "OVERLAY"} · 64×64`
+                ? `${activeLayer === "inner" ? "BASE" : "OVERLAY"} · ${document.size}×${document.size}`
                 : editorMode === "part3d"
                   ? `${surfaceLabel(selectedSurface.part)} · ${activeLayer === "inner" ? "基础层" : "外套层"} · ${FACES.find((face) => face.value === selectedSurface.face)?.label}`
                   : `${surfaceLabel(selectedSurface.part)} / ${FACES.find((face) => face.value === selectedSurface.face)?.label}`}
@@ -983,7 +1029,7 @@ export function EditorPanel({
             {editorMode === "part3d" ? (
               <Suspense
                 fallback={
-                  <div className="part-3d-loading" role="status">
+                  <div className={styles.part3DLoading} role="status">
                     正在装配部位 3D 画布…
                   </div>
                 }
@@ -995,9 +1041,12 @@ export function EditorPanel({
               </Suspense>
             ) : (
               <>
-                <div className="canvas-viewport-controls" aria-label="画布缩放">
+                <div
+                  className={styles.canvasViewportControls}
+                  aria-label="画布缩放"
+                >
                   <button
-                    className="canvas-control-button"
+                    className={styles.canvasControlButton}
                     type="button"
                     aria-label="缩小画布"
                     disabled={zoom <= 0.5}
@@ -1006,7 +1055,10 @@ export function EditorPanel({
                     <Icon name="zoomOut" size={15} />
                   </button>
                   <button
-                    className="canvas-control-button canvas-reset-button"
+                    className={cx(
+                      styles.canvasControlButton,
+                      styles.canvasResetButton,
+                    )}
                     type="button"
                     aria-label="复位画布缩放和平移"
                     onClick={() => {
@@ -1017,7 +1069,7 @@ export function EditorPanel({
                     {Math.round(zoom * 100)}%
                   </button>
                   <button
-                    className="canvas-control-button"
+                    className={styles.canvasControlButton}
                     type="button"
                     aria-label="放大画布"
                     disabled={zoom >= 4}
@@ -1039,7 +1091,7 @@ export function EditorPanel({
                 </p>
                 <canvas
                   ref={canvasRef}
-                  className="skin-canvas"
+                  className={styles.skinCanvas}
                   data-testid="skin-editor-canvas"
                   data-pan-mode={panMode ? "true" : "false"}
                   data-tool={tool}
@@ -1049,7 +1101,7 @@ export function EditorPanel({
                   aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Space Enter"
                   aria-label={
                     editorMode === "uv"
-                      ? "64×64 皮肤 UV 像素画布"
+                      ? `${document.size}×${document.size} 皮肤 UV 像素画布`
                       : `${surfaceLabel(selectedSurface.part)}像素画布`
                   }
                   onContextMenu={(event) => event.preventDefault()}
@@ -1077,7 +1129,7 @@ export function EditorPanel({
                     transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                   }}
                 />
-                <span className="coordinate-readout">
+                <span className={styles.coordinateReadout}>
                   {currentUv
                     ? `UV ${String(currentUv.x).padStart(2, "0")}:${String(currentUv.y).padStart(2, "0")}`
                     : panMode
@@ -1087,17 +1139,17 @@ export function EditorPanel({
               </>
             )}
             {isAiRunning && (
-              <div className="ai-lock-notice">
+              <div className={styles.aiLockNotice}>
                 <Icon name="sparkles" />
                 AI 正在落笔，手工绘制已暂停
               </div>
             )}
           </div>
 
-          <footer className="editor-footer">
-            <div className="color-controls">
+          <footer className={styles.editorFooter} data-testid="editor-footer">
+            <div className={styles.colorControls}>
               <label
-                className="color-swatch-wrap"
+                className={styles.colorSwatchWrap}
                 style={
                   {
                     "--current-color": color.slice(0, 7),
@@ -1106,7 +1158,7 @@ export function EditorPanel({
               >
                 <span className="sr-only">选择颜色</span>
                 <input
-                  className="color-input"
+                  className={styles.colorInput}
                   type="color"
                   value={color.slice(0, 7)}
                   onChange={(event) =>
@@ -1117,7 +1169,7 @@ export function EditorPanel({
                 />
               </label>
               <input
-                className="color-text-input"
+                className={styles.colorTextInput}
                 aria-label="RGBA 十六进制颜色"
                 value={colorText}
                 maxLength={9}
@@ -1125,7 +1177,7 @@ export function EditorPanel({
                 onChange={(event) => updateHex(event.target.value)}
                 onBlur={() => setColorText(color)}
               />
-              <label className="opacity-control">
+              <label className={styles.opacityControl}>
                 <span>不透明度</span>
                 <span>
                   {Math.round(
@@ -1144,11 +1196,11 @@ export function EditorPanel({
                   style={{ gridColumn: "1 / -1" }}
                 />
               </label>
-              <div className="recent-colors" aria-label="最近使用的颜色">
+              <div className={styles.recentColors} aria-label="最近使用的颜色">
                 {recentColors.slice(0, 6).map((recent) => (
                   <button
                     key={recent}
-                    className="recent-color"
+                    className={styles.recentColor}
                     type="button"
                     aria-label={`使用颜色 ${recent}`}
                     style={
@@ -1159,13 +1211,17 @@ export function EditorPanel({
                 ))}
               </div>
             </div>
-            <div className="brush-controls">
-              <span className="brush-label">笔刷</span>
-              <div className="brush-options">
+            <div
+              className={styles.brushControls}
+              aria-label="笔刷大小"
+              role="group"
+            >
+              <span className={styles.brushLabel}>笔刷</span>
+              <div className={styles.brushOptions}>
                 {([1, 2, 4] as const).map((size) => (
                   <button
                     key={size}
-                    className="brush-option"
+                    className={styles.brushOption}
                     type="button"
                     aria-label={`${size} 像素笔刷`}
                     aria-pressed={brushSize === size}

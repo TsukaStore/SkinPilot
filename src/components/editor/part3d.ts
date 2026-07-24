@@ -4,6 +4,7 @@ import type {
   SkinLayer,
   SkinModel,
   SkinPart,
+  SkinSize,
   SurfacePoint,
   SurfaceRef,
 } from "../../skin/types";
@@ -21,15 +22,16 @@ export function part3dHitToSurfacePoint(
   model: SkinModel,
   materialIndex: number | undefined,
   uv: NormalizedUv | undefined,
+  size: SkinSize = 64,
 ): SurfacePoint | null {
   if (!uv || materialIndex === undefined) return null;
   const face = MATERIAL_INDEX_TO_FACE[materialIndex];
   if (!face || !Number.isFinite(uv.x) || !Number.isFinite(uv.y)) return null;
 
   const surface = { part, layer, face } satisfies SurfaceRef;
-  const rect = getSurfaceRect(surface, model);
-  const atlasX = Math.floor(uv.x * 64);
-  const atlasY = Math.floor((1 - uv.y) * 64);
+  const rect = getSurfaceRect(surface, model, size);
+  const atlasX = Math.floor(uv.x * size);
+  const atlasY = Math.floor((1 - uv.y) * size);
   return {
     surface,
     x: clamp(atlasX - rect.x, 0, rect.width - 1),
@@ -108,18 +110,27 @@ export function surfacePointsToPixelOperations(
   brushSize: 1 | 2 | 4,
   mirror: boolean,
   color: RgbaHex,
+  skinSize: SkinSize = 64,
 ): PixelOperation[] {
   const operations = new Map<string, PixelOperation>();
   const radius = brushSize - 1;
 
   for (const point of points) {
-    const size = getSurfaceSize(point.surface, model);
+    const size = getSurfaceSize(point.surface, model, skinSize);
     for (let offsetY = 0; offsetY <= radius; offsetY += 1) {
       for (let offsetX = 0; offsetX <= radius; offsetX += 1) {
         const x = point.x + offsetX - Math.floor(radius / 2);
         const y = point.y + offsetY - Math.floor(radius / 2);
         if (x < 0 || y < 0 || x >= size.width || y >= size.height) continue;
-        addPixelOperation(operations, point.surface, x, y, model, color);
+        addPixelOperation(
+          operations,
+          point.surface,
+          x,
+          y,
+          model,
+          color,
+          skinSize,
+        );
         if (mirror) {
           addPixelOperation(
             operations,
@@ -128,6 +139,7 @@ export function surfacePointsToPixelOperations(
             y,
             model,
             color,
+            skinSize,
           );
         }
       }
@@ -144,8 +156,9 @@ function addPixelOperation(
   y: number,
   model: SkinModel,
   color: RgbaHex,
+  size: SkinSize,
 ): void {
-  const uv = surfaceToUv(surface, x, y, model);
+  const uv = surfaceToUv(surface, x, y, model, size);
   operations.set(`${uv.x}:${uv.y}`, {
     type: "pixel",
     x: uv.x,

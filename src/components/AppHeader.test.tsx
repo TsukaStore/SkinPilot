@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createBlankSkin } from "../skin/document";
 import { exportSkinPng } from "../skin/png";
 import { resetSkinStoreForTests, useSkinStore } from "../store/skinStore";
@@ -14,7 +14,11 @@ import { AppHeader } from "./AppHeader";
 describe("AppHeader", () => {
   beforeEach(() => {
     resetSkinStoreForTests(createBlankSkin("classic"));
-    useSkinStore.setState({ draftStatus: "saved", isAiRunning: false });
+    useSkinStore.setState({
+      draftStatus: "saved",
+      isAiRunning: false,
+      autosaveEnabled: true,
+    });
   });
 
   it("imports a PNG and infers its model instead of forcing the old model", async () => {
@@ -22,7 +26,7 @@ describe("AppHeader", () => {
     Object.defineProperty(png, "name", { value: "alex.png" });
     render(<AppHeader onNotify={vi.fn()} />);
 
-    fireEvent.change(screen.getByLabelText("导入 64×64 PNG 皮肤"), {
+    fireEvent.change(screen.getByLabelText("导入 PNG 皮肤"), {
       target: { files: [png] },
     });
 
@@ -52,19 +56,101 @@ describe("AppHeader", () => {
     expect(useSkinStore.getState().document.pixels).not.toEqual(alexPixels);
   });
 
+  it("creates a 128x128 HD skin and exposes native-size export", () => {
+    render(<AppHeader onNotify={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /HD 空白皮肤/ }));
+
+    expect(useSkinStore.getState().document.size).toBe(128);
+    expect(screen.getByLabelText("导出 128×128 PNG 皮肤")).toBeInTheDocument();
+    expect(screen.getByLabelText("导出基岩版皮肤包")).toBeInTheDocument();
+  });
+
   it("disables document replacement during an AI run", () => {
     act(() => useSkinStore.getState().beginAiTransaction());
     render(<AppHeader onNotify={vi.fn()} />);
 
-    expect(
-      screen.getByRole("button", { name: "选择并导入 64×64 PNG 皮肤" }),
-    ).toBeDisabled();
+    expect(screen.getByLabelText("导入 PNG 皮肤")).toBeDisabled();
+    expect(screen.getByLabelText("导入 SkinPilot 项目")).toBeDisabled();
     expect(screen.getByText("新建").closest("summary")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByText("导入").closest("summary")).toHaveAttribute(
       "aria-disabled",
       "true",
     );
     act(() => {
       useSkinStore.getState().rollbackAiTransaction();
     });
+  });
+
+  it("offers project import and export actions", () => {
+    render(<AppHeader onNotify={vi.fn()} />);
+    expect(screen.getByLabelText("导入")).toBeInTheDocument();
+    expect(screen.getByLabelText("导出")).toBeInTheDocument();
+    expect(screen.getAllByText("SkinPilot 项目").length).toBeGreaterThanOrEqual(
+      2,
+    );
+  });
+
+  it("keeps only one topbar popover open at a time", () => {
+    render(<AppHeader onNotify={vi.fn()} />);
+    const newMenu = screen
+      .getByLabelText("新建皮肤")
+      .closest("details") as HTMLDetailsElement;
+    const importMenu = screen
+      .getByLabelText("导入")
+      .closest("details") as HTMLDetailsElement;
+    const exportMenu = screen
+      .getByLabelText("导出")
+      .closest("details") as HTMLDetailsElement;
+
+    const openViaToggle = (details: HTMLDetailsElement) => {
+      details.open = true;
+      fireEvent(
+        details,
+        new Event("toggle", { bubbles: true, cancelable: false }),
+      );
+    };
+
+    openViaToggle(newMenu);
+    expect(newMenu).toHaveAttribute("open");
+
+    openViaToggle(importMenu);
+    expect(importMenu).toHaveAttribute("open");
+    expect(newMenu).not.toHaveAttribute("open");
+
+    openViaToggle(exportMenu);
+    expect(exportMenu).toHaveAttribute("open");
+    expect(importMenu).not.toHaveAttribute("open");
+    expect(newMenu).not.toHaveAttribute("open");
+  });
+
+  it("closes the open popover when clicking outside or pressing Escape", () => {
+    render(<AppHeader onNotify={vi.fn()} />);
+    const newMenu = screen
+      .getByLabelText("新建皮肤")
+      .closest("details") as HTMLDetailsElement;
+
+    newMenu.open = true;
+    fireEvent(
+      newMenu,
+      new Event("toggle", { bubbles: true, cancelable: false }),
+    );
+    expect(newMenu).toHaveAttribute("open");
+
+    fireEvent.pointerDown(document.body);
+    expect(newMenu).not.toHaveAttribute("open");
+
+    newMenu.open = true;
+    fireEvent(
+      newMenu,
+      new Event("toggle", { bubbles: true, cancelable: false }),
+    );
+    expect(newMenu).toHaveAttribute("open");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(newMenu).not.toHaveAttribute("open");
   });
 });

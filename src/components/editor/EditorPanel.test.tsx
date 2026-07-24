@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createBlankSkin } from "../../skin/document";
 import { getSurfaceSize, surfaceToUv, uvToSurface } from "../../skin/uv";
 import { resetSkinStoreForTests, useSkinStore } from "../../store/skinStore";

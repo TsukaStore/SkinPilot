@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
 test.describe("桌面工作台", () => {
@@ -24,6 +24,7 @@ test.describe("桌面工作台", () => {
     await expect(textureRevision).not.toHaveText(beforeRevision ?? "");
 
     await page.waitForTimeout(650);
+    await page.locator('summary[aria-label="导出"]').click();
     const firstDownload = page.waitForEvent("download");
     await page.getByRole("button", { name: "导出 64×64 PNG 皮肤" }).click();
     const exported = await firstDownload;
@@ -35,10 +36,10 @@ test.describe("桌面工作台", () => {
     expect(exportedBytes.readUInt32BE(20)).toBe(64);
     expect(exportedBytes[25]).toBe(6); // RGBA PNG color type
 
-    await page.locator("details.new-menu > summary").click();
-    await page.getByRole("button", { name: /空白皮肤/ }).click();
+    await page.locator('summary[aria-label="新建皮肤"]').click();
+    await page.getByRole("button", { name: "空白皮肤 从透明画布开始" }).click();
     await page
-      .getByLabel("导入 64×64 PNG 皮肤", { exact: true })
+      .getByLabel("导入 PNG 皮肤", { exact: true })
       .setInputFiles(exportedPath!);
     await expect(page.getByText(/已导入/)).toBeVisible();
 
@@ -46,17 +47,62 @@ test.describe("桌面工作台", () => {
     await page.reload();
     await expect(page.getByText("SkinPilot", { exact: true })).toBeVisible();
     await page.waitForTimeout(700);
+    await page.locator('summary[aria-label="导出"]').click();
     const restoredDownload = page.waitForEvent("download");
     await page.getByRole("button", { name: "导出 64×64 PNG 皮肤" }).click();
     const restoredPath = await (await restoredDownload).path();
     expect(restoredPath).not.toBeNull();
     expect(await readFile(restoredPath!)).toEqual(exportedBytes);
 
-    const previewModelSwitch = page.locator(".preview-model-switch");
+    const previewModelSwitch = page.getByLabel("3D 角色体型");
     await previewModelSwitch.getByRole("button", { name: "Alex" }).click();
     await expect(
       previewModelSwitch.getByRole("button", { name: "Alex" }),
     ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("128×128 HD 皮肤贯通 UV、3D、PNG 与基岩版导出", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('summary[aria-label="新建皮肤"]').click();
+    await page
+      .getByRole("button", {
+        name: "HD 空白皮肤 128×128 · 基岩版高清规格",
+      })
+      .click();
+
+    await expect(
+      page.getByRole("button", { name: "128×128 UV" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "128×128 UV" }).click();
+    await expect(page.getByLabel("128×128 皮肤 UV 像素画布")).toBeVisible();
+    await page.getByRole("button", { name: "部位 3D" }).click();
+    await expect(page.getByTestId("part-3d-editor")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expectCanvasScreenshotNonBlank(
+      page,
+      page.getByTestId("part-3d-editor").locator("canvas"),
+    );
+
+    await page.locator('summary[aria-label="导出"]').click();
+    const pngDownload = page.waitForEvent("download");
+    await page.getByRole("button", { name: "导出 128×128 PNG 皮肤" }).click();
+    const pngPath = await (await pngDownload).path();
+    expect(pngPath).not.toBeNull();
+    const pngBytes = await readFile(pngPath!);
+    expect(pngBytes.readUInt32BE(16)).toBe(128);
+    expect(pngBytes.readUInt32BE(20)).toBe(128);
+
+    await page.locator('summary[aria-label="导出"]').click();
+    const packDownload = page.waitForEvent("download");
+    await page.getByRole("button", { name: "导出基岩版皮肤包" }).click();
+    const packPath = await (await packDownload).path();
+    expect(packPath).not.toBeNull();
+    const packBytes = await readFile(packPath!);
+    expect(packBytes.subarray(0, 2).toString("ascii")).toBe("PK");
+    expect(packBytes.includes(Buffer.from("geometry.humanoid.custom"))).toBe(
+      true,
+    );
   });
 
   test("主界面通过自动无障碍扫描", async ({ page }) => {
@@ -73,7 +119,7 @@ test.describe("桌面工作台", () => {
     await page.getByRole("button", { name: "部位 3D" }).click();
 
     const editor = page.getByTestId("part-3d-editor");
-    await expect(editor).toBeVisible();
+    await expect(editor).toBeVisible({ timeout: 15_000 });
     await page
       .getByRole("group", { name: "部位 3D 视角" })
       .getByRole("button", { name: "正面视角" })
@@ -96,6 +142,147 @@ test.describe("桌面工作台", () => {
     await expect(revision).toHaveText(/REV/);
   });
 
+  test("单独部位切换编辑层后仍按真实透明度显示外套层", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('summary[aria-label="新建皮肤"]').click();
+    await page.getByRole("button", { name: "空白皮肤 从透明画布开始" }).click();
+    await page.getByRole("button", { name: "外套层" }).click();
+    await page.getByLabel("RGBA 十六进制颜色").fill("#F04432FF");
+    await page.getByTestId("tool-fill").click();
+
+    const partCanvas = page.getByTestId("skin-editor-canvas");
+    await partCanvas.click({ position: { x: 90, y: 90 } });
+    const activePartStats = await canvasColorStats(page, partCanvas);
+    expect(activePartStats.redPixels).toBeGreaterThan(500);
+
+    await page.getByRole("button", { name: "基础层" }).click();
+    const passivePartStats = await canvasColorStats(page, partCanvas);
+    expect(passivePartStats.redPixels).toBeGreaterThanOrEqual(
+      activePartStats.redPixels * 0.8,
+    );
+
+    await page.getByRole("button", { name: "部位 3D" }).click();
+    const editor = page.getByTestId("part-3d-editor");
+    await expect(editor).toBeVisible({ timeout: 15_000 });
+    await page
+      .getByRole("group", { name: "部位 3D 视角" })
+      .getByRole("button", { name: "正面视角" })
+      .click();
+    await page.waitForTimeout(600);
+    const passive3DStats = await canvasColorStats(
+      page,
+      editor.locator("canvas"),
+    );
+
+    await page.getByRole("button", { name: "外套层" }).click();
+    await page.waitForTimeout(200);
+    const active3DStats = await canvasColorStats(
+      page,
+      editor.locator("canvas"),
+    );
+    expect(active3DStats.redPixels).toBeGreaterThan(100);
+    expect(passive3DStats.redPixels).toBeGreaterThanOrEqual(
+      active3DStats.redPixels * 0.8,
+    );
+  });
+
+  test("最近一次修改可打开双 3D Diff 预览", async ({ page }) => {
+    await page.goto("/");
+    const diffToggle = page.getByRole("button", {
+      name: "打开修改前后对比",
+    });
+    await expect(diffToggle).toBeDisabled({ timeout: 15_000 });
+
+    await page.getByLabel("RGBA 十六进制颜色").fill("#E36F45FF");
+    await page.getByTestId("skin-editor-canvas").click({
+      position: { x: 24, y: 24 },
+    });
+    await expect(diffToggle).toBeEnabled();
+    await diffToggle.click();
+
+    const before = page.getByLabel("改动前 3D 预览");
+    const after = page.getByLabel("改动后 3D 预览");
+    await expect(before).toBeVisible();
+    await expect(after).toBeVisible();
+    await expect(page.getByText("1 个像素变化", { exact: true })).toBeVisible();
+
+    const viewSwitch = page.getByRole("group", { name: "Diff 预览视角" });
+    await viewSwitch.getByRole("button", { name: "正面视角" }).click();
+    await expect(
+      viewSwitch.getByRole("button", { name: "正面视角" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    const [beforeRect, afterRect, gridRect] = await Promise.all([
+      before.evaluate((element) => element.getBoundingClientRect().toJSON()),
+      after.evaluate((element) => element.getBoundingClientRect().toJSON()),
+      page
+        .getByTestId("diff-preview-grid")
+        .evaluate((element) => element.getBoundingClientRect().toJSON()),
+    ]);
+    expect(beforeRect.right).toBeLessThanOrEqual(afterRect.left + 1);
+    expect(Math.abs(beforeRect.top - afterRect.top)).toBeLessThanOrEqual(1);
+    expect(rectangleInside(beforeRect, gridRect)).toBe(true);
+    expect(rectangleInside(afterRect, gridRect)).toBe(true);
+
+    await page.getByRole("button", { name: "关闭修改前后对比" }).click();
+    await expect(page.getByLabel("皮肤 3D 实时预览")).toBeVisible();
+  });
+
+  test("可从会话历史回退指定对话的皮肤修改", async ({ page }) => {
+    await page.goto("/");
+    await page.getByLabel("RGBA 十六进制颜色").fill("#AA0000FF");
+    await page.getByTestId("skin-editor-canvas").click({
+      position: { x: 24, y: 24 },
+    });
+
+    await page.locator('summary[aria-label="导出"]').click();
+    const projectDownload = page.waitForEvent("download");
+    await page
+      .locator("details[open]")
+      .getByRole("button", { name: /SkinPilot 项目/ })
+      .click();
+    const projectPath = await (await projectDownload).path();
+    expect(projectPath).not.toBeNull();
+
+    const bundle = JSON.parse(
+      await readFile(projectPath!, "utf8"),
+    ) as MutableProjectBundle;
+    const latestEntry = bundle.history.past.at(-1);
+    expect(latestEntry).toBeDefined();
+    latestEntry!.source = "ai";
+    latestEntry!.chatSessionId = bundle.chat.activeSessionId;
+
+    await page.getByLabel("导入 SkinPilot 项目").setInputFiles({
+      name: "chat-rollback.skinpilot.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(bundle)),
+    });
+    await expect(page.getByText(/已导入为新项目/)).toBeVisible();
+
+    const revision = page.getByTestId("texture-revision");
+    const revisionBeforeRollback = await revision.textContent();
+    await page.getByRole("button", { name: "打开会话历史" }).click();
+    const historyDrawer = page.getByRole("complementary", {
+      name: "会话历史",
+    });
+    await expect(historyDrawer).toContainText("1 轮修改");
+
+    const rollbackButton = historyDrawer.getByRole("button", {
+      name: /^回退会话修改：/,
+    });
+    await expect(rollbackButton).toBeEnabled();
+    await rollbackButton.click();
+    await historyDrawer
+      .getByRole("button", { name: /^确认回退会话修改：/ })
+      .click();
+
+    await expect(historyDrawer.getByRole("status")).toContainText(
+      "已回退「新对话」的 1 轮修改",
+    );
+    await expect(rollbackButton).toBeDisabled();
+    await expect(revision).not.toHaveText(revisionBeforeRollback ?? "");
+  });
+
   test("编辑器底栏在各宽度下不重叠或裁切颜色", async ({ page }) => {
     await page.goto("/");
 
@@ -108,17 +295,17 @@ test.describe("桌面工作台", () => {
       { width: 360, height: 780 },
     ]) {
       await page.setViewportSize(viewport);
-      await expect(page.locator(".editor-footer")).toBeVisible();
+      await expect(page.getByTestId("editor-footer")).toBeVisible();
 
       const colorMetrics = await page
-        .locator(".recent-colors")
+        .getByLabel("最近使用的颜色")
         .evaluate((element) => ({
           clientWidth: element.clientWidth,
           scrollWidth: element.scrollWidth,
           rect: element.getBoundingClientRect().toJSON(),
         }));
       const brushRect = await page
-        .locator(".brush-controls")
+        .getByRole("group", { name: "笔刷大小" })
         .evaluate((element) => element.getBoundingClientRect().toJSON());
 
       expect(colorMetrics.scrollWidth).toBeLessThanOrEqual(
@@ -148,10 +335,10 @@ test.describe("桌面工作台", () => {
           .getByRole("group", { name: "部位 3D 视角" })
           .evaluate((element) => element.getBoundingClientRect().toJSON()),
         page
-          .locator(".canvas-badge")
+          .getByTestId("canvas-badge")
           .evaluate((element) => element.getBoundingClientRect().toJSON()),
         page
-          .locator(".part-3d-coordinate")
+          .getByTestId("part-3d-coordinate")
           .evaluate((element) => element.getBoundingClientRect().toJSON()),
         page
           .getByTestId("part-3d-editor")
@@ -175,7 +362,7 @@ test.describe("桌面工作台", () => {
       await page.setViewportSize({ width, height: 800 });
       await page.locator('summary[aria-label="新建皮肤"]').click();
       const menuRect = await page
-        .locator(".new-menu-popover")
+        .getByTestId("new-skin-menu")
         .evaluate((element) => element.getBoundingClientRect().toJSON());
       const pageWidth = await page.evaluate(
         () => document.documentElement.scrollWidth,
@@ -207,22 +394,61 @@ test.describe("平板 AI 侧栏", () => {
       .poll(async () => (await panel.boundingBox())?.x ?? 2000)
       .toBeLessThan(1024);
 
+    await page.getByRole("button", { name: "打开会话历史" }).click();
+    const historyDrawer = page.getByRole("complementary", {
+      name: "会话历史",
+    });
+    await expect(historyDrawer).toBeVisible();
+    await expect(historyDrawer).toContainText("1/50");
+    await expect
+      .poll(async () => {
+        const [historyRect, panelRect] = await Promise.all([
+          historyDrawer.evaluate((element) =>
+            element.getBoundingClientRect().toJSON(),
+          ),
+          panel.evaluate((element) => element.getBoundingClientRect().toJSON()),
+        ]);
+        return rectangleInside(historyRect, panelRect);
+      })
+      .toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(historyDrawer).toBeHidden();
+    await expect(panel).toBeVisible();
+
     await page.getByRole("button", { name: "打开 AI 连接设置" }).click();
+    const dialog = page.getByRole("dialog", { name: "AI 连接设置" });
+    await expect(dialog).toContainText("密钥写入本机 localStorage");
+    await expect(dialog).toContainText(
+      "多角度皮肤联系表会发送给你选择的模型服务",
+    );
+    await expect(dialog).toContainText("Responses API");
+    await expect(dialog).toContainText(
+      "必须选择同时支持视觉（图片）输入和函数工具调用的模型",
+    );
+    await expect(dialog).not.toContainText("Gateway");
+
+    const reasoningSwitch = dialog.getByRole("switch", {
+      name: "启用模型思考",
+    });
+    const reasoningEffort = dialog.getByLabel("思考强度");
+    await expect(reasoningSwitch).toBeChecked();
+    await expect(reasoningEffort).toHaveValue("provider-default");
     await expect(
-      page.getByRole("dialog", { name: "AI 连接设置" }),
-    ).toContainText("密钥只写入本标签页的 sessionStorage");
+      reasoningEffort.getByRole("option", { name: "最低" }),
+    ).toHaveCount(0);
     await expect(
-      page.getByRole("dialog", { name: "AI 连接设置" }),
-    ).toContainText("多角度皮肤联系表会发送给你选择的模型服务");
-    await expect(
-      page.getByRole("dialog", { name: "AI 连接设置" }),
-    ).toContainText("Responses API");
-    await expect(
-      page.getByRole("dialog", { name: "AI 连接设置" }),
-    ).toContainText("必须选择同时支持视觉（图片）输入和函数工具调用的模型");
-    await expect(
-      page.getByRole("dialog", { name: "AI 连接设置" }),
-    ).not.toContainText("Gateway");
+      reasoningEffort.getByRole("option", { name: "最高" }),
+    ).toHaveCount(1);
+
+    await reasoningEffort.selectOption("max");
+    await reasoningSwitch.click();
+    await expect(reasoningSwitch).not.toBeChecked();
+    await expect(reasoningEffort).toBeDisabled();
+    await expect(reasoningEffort).toHaveValue("max");
+
+    await reasoningSwitch.click();
+    await expect(reasoningEffort).toBeEnabled();
+    await expect(reasoningEffort).toHaveValue("max");
   });
 });
 
@@ -243,14 +469,39 @@ test.describe("手机全屏标签", () => {
     await page.getByRole("tab", { name: "3D" }).click();
     await expect(page.getByLabel("三维皮肤预览")).toBeVisible();
     await expect(page.getByText(/拖拽旋转/)).toBeVisible();
+    await expectCanvasScreenshotNonBlank(
+      page,
+      page.getByLabel("三维皮肤预览").locator("canvas"),
+    );
 
     await page.getByRole("tab", { name: "AI" }).click();
-    await expect(page.getByLabel("AI 像素设计搭档")).toBeVisible();
+    const aiPanel = page.getByLabel("AI 像素设计搭档");
+    await expect(aiPanel).toBeVisible();
     await expect(page.getByText("尚未连接模型服务")).toBeVisible();
 
-    const transitionDuration = await page
-      .getByLabel("AI 像素设计搭档")
-      .evaluate((element) => getComputedStyle(element).transitionDuration);
+    await page.getByRole("button", { name: "打开会话历史" }).click();
+    const historyDrawer = page.getByRole("complementary", {
+      name: "会话历史",
+    });
+    await expect(historyDrawer).toBeVisible();
+    const [historyRect, panelRect, viewportWidths] = await Promise.all([
+      historyDrawer.evaluate((element) =>
+        element.getBoundingClientRect().toJSON(),
+      ),
+      aiPanel.evaluate((element) => element.getBoundingClientRect().toJSON()),
+      page.evaluate(() => ({
+        client: document.documentElement.clientWidth,
+        scroll: document.documentElement.scrollWidth,
+      })),
+    ]);
+    expect(rectangleInside(historyRect, panelRect)).toBe(true);
+    expect(viewportWidths.scroll).toBe(viewportWidths.client);
+    await historyDrawer.getByRole("button", { name: "新建对话" }).click();
+    await expect(historyDrawer).toBeHidden();
+
+    const transitionDuration = await aiPanel.evaluate(
+      (element) => getComputedStyle(element).transitionDuration,
+    );
     expect(["0s", "0.00001s", "0.01ms"]).toContain(transitionDuration);
   });
 
@@ -276,7 +527,7 @@ test.describe("手机全屏标签", () => {
           .getByTestId("texture-revision")
           .evaluate((element) => element.getBoundingClientRect().toJSON()),
         page
-          .locator(".embedded-preview")
+          .getByLabel("皮肤 3D 实时预览")
           .evaluate((element) => element.getBoundingClientRect().toJSON()),
       ]);
 
@@ -287,6 +538,40 @@ test.describe("手机全屏标签", () => {
       expect(rectangleInside(revision, preview)).toBe(true);
     }
   });
+
+  test("390px 下 Diff 双预览保持并排且不产生横向滚动", async ({ page }) => {
+    await page.goto("/");
+    await page.getByLabel("RGBA 十六进制颜色").fill("#E36F45FF");
+    await page.getByTestId("skin-editor-canvas").click({
+      position: { x: 24, y: 24 },
+    });
+    await page.getByRole("tab", { name: "3D" }).click();
+    await page.getByRole("button", { name: "打开修改前后对比" }).click();
+
+    const before = page.getByLabel("改动前 3D 预览");
+    const after = page.getByLabel("改动后 3D 预览");
+    await expect(before).toBeVisible();
+    await expect(after).toBeVisible();
+
+    const [beforeRect, afterRect, panelRect, viewportWidths] =
+      await Promise.all([
+        before.evaluate((element) => element.getBoundingClientRect().toJSON()),
+        after.evaluate((element) => element.getBoundingClientRect().toJSON()),
+        page
+          .getByLabel("三维皮肤预览")
+          .evaluate((element) => element.getBoundingClientRect().toJSON()),
+        page.evaluate(() => ({
+          client: document.documentElement.clientWidth,
+          scroll: document.documentElement.scrollWidth,
+        })),
+      ]);
+
+    expect(beforeRect.right).toBeLessThanOrEqual(afterRect.left + 1);
+    expect(Math.abs(beforeRect.top - afterRect.top)).toBeLessThanOrEqual(1);
+    expect(rectangleInside(beforeRect, panelRect)).toBe(true);
+    expect(rectangleInside(afterRect, panelRect)).toBe(true);
+    expect(viewportWidths.scroll).toBe(viewportWidths.client);
+  });
 });
 
 type Rect = {
@@ -294,6 +579,18 @@ type Rect = {
   left: number;
   right: number;
   top: number;
+};
+
+type MutableProjectBundle = {
+  history: {
+    past: Array<{
+      source: "manual" | "ai" | "system";
+      chatSessionId?: string;
+    }>;
+  };
+  chat: {
+    activeSessionId: string;
+  };
 };
 
 function rectanglesOverlap(left: Rect, right: Rect): boolean {
@@ -310,4 +607,55 @@ function rectangleInside(child: Rect, parent: Rect): boolean {
     child.right <= parent.right + 1 &&
     child.bottom <= parent.bottom + 1
   );
+}
+
+async function expectCanvasScreenshotNonBlank(
+  page: Page,
+  canvas: Locator,
+): Promise<void> {
+  const stats = await canvasColorStats(page, canvas);
+  expect(stats.opaquePixels).toBeGreaterThan(0);
+  expect(stats.uniqueColors).toBeGreaterThan(8);
+}
+
+async function canvasColorStats(
+  page: Page,
+  canvas: Locator,
+): Promise<{
+  opaquePixels: number;
+  redPixels: number;
+  uniqueColors: number;
+}> {
+  const screenshot = await canvas.screenshot();
+  return page.evaluate(async (source) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${source}`;
+    await image.decode();
+    const output = document.createElement("canvas");
+    output.width = image.width;
+    output.height = image.height;
+    const context = output.getContext("2d");
+    if (!context) return { opaquePixels: 0, redPixels: 0, uniqueColors: 0 };
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, output.width, output.height).data;
+    const colors = new Set<string>();
+    let opaquePixels = 0;
+    let redPixels = 0;
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      if (pixels[offset + 3] > 0) opaquePixels += 1;
+      if (
+        pixels[offset] > 140 &&
+        pixels[offset] > pixels[offset + 1] * 1.45 &&
+        pixels[offset] > pixels[offset + 2] * 1.45
+      ) {
+        redPixels += 1;
+      }
+      if (colors.size < 512) {
+        colors.add(
+          `${pixels[offset]},${pixels[offset + 1]},${pixels[offset + 2]},${pixels[offset + 3]}`,
+        );
+      }
+    }
+    return { opaquePixels, redPixels, uniqueColors: colors.size };
+  }, screenshot.toString("base64"));
 }

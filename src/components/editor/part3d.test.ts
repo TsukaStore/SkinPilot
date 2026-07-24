@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { Mesh, MeshBasicMaterial, Raycaster, Vector3 } from "three";
 import {
   SKIN_FACES,
@@ -182,5 +182,31 @@ describe("部位 3D 像素映射", () => {
         color: "#AABBCCFF",
       },
     ]);
+  });
+
+  it("在 128x128 纹理上定位对应的 HD 像素", () => {
+    const surface = {
+      part: "leftArm",
+      layer: "outer",
+      face: "front",
+    } as const;
+    const rect = getSurfaceRect(surface, "slim", 128);
+    const hit = part3dHitToSurfacePoint(
+      surface.part,
+      surface.layer,
+      "slim",
+      FACE_TO_MATERIAL.front,
+      {
+        x: (rect.x + rect.width - 0.5) / 128,
+        y: 1 - (rect.y + rect.height - 0.5) / 128,
+      },
+      128,
+    );
+
+    expect(hit).toEqual({
+      surface,
+      x: rect.width - 1,
+      y: rect.height - 1,
+    });
   });
 });

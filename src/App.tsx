@@ -3,6 +3,9 @@ import { AppHeader } from "./components/AppHeader";
 import { EditorPanel } from "./components/editor/EditorPanel";
 import { Icon } from "./components/ui/Icon";
 import { initializeDraftPersistence } from "./store/skinStore";
+import { cx } from "./styles/cx";
+import panel from "./styles/panel.module.css";
+import styles from "./App.module.css";
 
 const PreviewPanel = lazy(() =>
   import("./components/PreviewPanel").then((module) => ({
@@ -31,11 +34,15 @@ function PanelLoading({
 }) {
   return (
     <section
-      className={`workspace-panel panel-loading${mobileActive ? " mobile-active" : ""}`}
+      className={cx(
+        panel.workspacePanel,
+        panel.panelLoading,
+        mobileActive && panel.mobileActive,
+      )}
       aria-label={label}
       aria-busy="true"
     >
-      <div className="loading-pixels" aria-hidden="true">
+      <div className={panel.loadingPixels} aria-hidden="true">
         <span />
         <span />
         <span />
@@ -95,10 +102,13 @@ export function App() {
   }, [notify]);
 
   return (
-    <div className={`app-shell${tabletAiOpen ? " ai-open" : ""}`}>
+    <div
+      className={styles.appShell}
+      {...(tabletAiOpen ? { "data-ai-open": "true" } : {})}
+    >
       <AppHeader onNotify={notify} />
 
-      <main className="workspace" id="main-workspace">
+      <main className={styles.workspace} id="main-workspace">
         <EditorPanel mobileActive={mobileTab === "draw"} />
         <Suspense
           fallback={
@@ -123,7 +133,7 @@ export function App() {
       </main>
 
       <button
-        className="tablet-ai-toggle"
+        className={styles.tabletAiToggle}
         type="button"
         aria-label={tabletAiOpen ? "关闭 AI 设计搭档" : "打开 AI 设计搭档"}
         aria-expanded={tabletAiOpen}
@@ -132,7 +142,7 @@ export function App() {
         <Icon name={tabletAiOpen ? "chevronRight" : "sparkles"} />
       </button>
 
-      <nav className="mobile-tabs" aria-label="主功能" role="tablist">
+      <nav className={styles.mobileTabs} aria-label="主功能" role="tablist">
         <MobileTabButton
           current={mobileTab}
           icon="pencil"
@@ -156,9 +166,21 @@ export function App() {
         />
       </nav>
 
-      <div className="toast-region" aria-live="polite" aria-atomic="false">
+      <div
+        className={styles.toastRegion}
+        aria-live="polite"
+        aria-atomic="false"
+      >
         {toasts.map((toast) => (
-          <div key={toast.id} className={`toast ${toast.tone}`} role="status">
+          <div
+            key={toast.id}
+            className={cx(
+              styles.toast,
+              toast.tone === "success" && styles.success,
+              toast.tone === "error" && styles.error,
+            )}
+            role="status"
+          >
             <Icon
               name={toast.tone === "success" ? "check" : "stop"}
               size={16}
@@ -211,7 +233,7 @@ function MobileTabButton({
   return (
     <button
       id={`mobile-tab-${tab}`}
-      className="tab-button"
+      className={styles.tabButton}
       type="button"
       role="tab"
       aria-controls={`panel-${tab}`}

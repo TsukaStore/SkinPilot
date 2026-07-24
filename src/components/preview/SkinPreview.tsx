@@ -54,10 +54,9 @@ import {
   type PreviewView,
   type SkinContactSheetCapture,
 } from "./captureService";
-import "./SkinPreview.css";
+import styles from "./SkinPreview.module.css";
+import { cx } from "../../styles/cx";
 
-const SKIN_SIZE = 64;
-const SKIN_PIXEL_BYTES = SKIN_SIZE * SKIN_SIZE * 4;
 const CAMERA_TARGET = new Vector3(0, -0.25, 0);
 const DEFAULT_CONTACT_SHEET_VIEWS: readonly PreviewView[] = [
   "front",
@@ -98,12 +97,14 @@ type CaptureRenderer = (
 
 export interface SkinPreviewProps {
   document: SkinDocument;
+  ariaLabel?: string;
   layers?: Partial<Record<SkinLayer, boolean>>;
   selectedSurface?: SurfaceRef | null;
   view?: PreviewView;
   pose?: PreviewPose;
   autoRotate?: boolean;
   className?: string;
+  registerAsPrimary?: boolean;
   showControls?: boolean;
   onSelectSurface?: (surface: SurfaceRef) => void;
   onViewChange?: (view: PreviewView) => void;
@@ -165,10 +166,10 @@ function useSkinCanvasTexture(
 ): CanvasTexture {
   const canvas = useMemo(() => {
     const nextCanvas = document.createElement("canvas");
-    nextCanvas.width = SKIN_SIZE;
-    nextCanvas.height = SKIN_SIZE;
+    nextCanvas.width = documentState.size;
+    nextCanvas.height = documentState.size;
     return nextCanvas;
-  }, []);
+  }, [documentState.size]);
 
   const texture = useMemo(() => {
     const nextTexture = new CanvasTexture(canvas);
@@ -182,11 +183,18 @@ function useSkinCanvasTexture(
 
   useLayoutEffect(() => {
     const context = canvas.getContext("2d");
-    if (!context || documentState.pixels.length !== SKIN_PIXEL_BYTES) {
+    if (
+      !context ||
+      documentState.pixels.length !==
+        documentState.size * documentState.size * 4
+    ) {
       return;
     }
 
-    const imageData = context.createImageData(SKIN_SIZE, SKIN_SIZE);
+    const imageData = context.createImageData(
+      documentState.size,
+      documentState.size,
+    );
     imageData.data.set(documentState.pixels);
     context.putImageData(imageData, 0, 0);
     texture.needsUpdate = true;
@@ -195,6 +203,7 @@ function useSkinCanvasTexture(
     canvas,
     documentState.pixels,
     documentState.revision,
+    documentState.size,
     onTextureFrame,
     texture,
   ]);
@@ -207,6 +216,7 @@ interface SkinBoxProps {
   part: SkinPart;
   layer: SkinLayer;
   model: SkinDocument["model"];
+  size: SkinDocument["size"];
   texture: CanvasTexture;
   selected: boolean;
   onSelectSurface?: (surface: SurfaceRef) => void;
@@ -216,6 +226,7 @@ function SkinBox({
   part,
   layer,
   model,
+  size,
   texture,
   selected,
   onSelectSurface,
@@ -224,10 +235,11 @@ function SkinBox({
     const dimensions = getSkinPartDimensions(part, model);
     return createSkinBoxGeometry(
       dimensions,
-      getSkinTextureBox(part, layer, model),
+      getSkinTextureBox(part, layer, model, size),
       layer === "outer" ? (part === "head" ? 0.035 : 0.022) : 0,
+      size,
     );
-  }, [layer, model, part]);
+  }, [layer, model, part, size]);
 
   const materials = useMemo(
     () =>
@@ -294,6 +306,7 @@ function SkinBox({
 interface PartLayersProps {
   part: SkinPart;
   model: SkinDocument["model"];
+  size: SkinDocument["size"];
   texture: CanvasTexture;
   showInner: boolean;
   showOuter: boolean;
@@ -304,6 +317,7 @@ interface PartLayersProps {
 function PartLayers({
   part,
   model,
+  size,
   texture,
   showInner,
   showOuter,
@@ -321,6 +335,7 @@ function PartLayers({
           selected={
             selectedSurface?.part === part && selectedSurface.layer === "inner"
           }
+          size={size}
           texture={texture}
         />
       ) : null}
@@ -333,6 +348,7 @@ function PartLayers({
           selected={
             selectedSurface?.part === part && selectedSurface.layer === "outer"
           }
+          size={size}
           texture={texture}
         />
       ) : null}
@@ -719,6 +735,7 @@ function PreviewScene({
         selectedSurface={selectedSurface}
         showInner={layers?.inner !== false}
         showOuter={layers?.outer !== false}
+        size={document.size}
         texture={texture}
       />
       <gridHelper
@@ -768,7 +785,7 @@ class PreviewErrorBoundary extends Component<
 
 function UnsupportedPreview() {
   return (
-    <div className="skin-preview__unsupported" role="alert">
+    <div className={styles.unsupported} role="alert">
       <div>
         <strong>这台设备暂时无法打开 3D 工坊</strong>
         <p>
@@ -782,12 +799,14 @@ function UnsupportedPreview() {
 
 export function SkinPreview({
   document,
+  ariaLabel = "皮肤 3D 实时预览",
   layers,
   selectedSurface,
   view = "isometric",
   pose = "idle",
   autoRotate = false,
   className,
+  registerAsPrimary = true,
   showControls = true,
   onSelectSurface,
   onViewChange,
@@ -845,7 +864,7 @@ export function SkinPreview({
   );
 
   useEffect(() => {
-    if (!webGL2Available) {
+    if (!webGL2Available || !registerAsPrimary) {
       return undefined;
     }
 
@@ -853,18 +872,18 @@ export function SkinPreview({
       captureContactSheet,
       setPreview: applyCommand,
     });
-  }, [applyCommand, captureContactSheet, webGL2Available]);
+  }, [applyCommand, captureContactSheet, registerAsPrimary, webGL2Available]);
 
-  const classes = ["skin-preview", className].filter(Boolean).join(" ");
+  const classes = cx(styles.skinPreview, className);
 
   return (
     <section
-      aria-label="皮肤 3D 实时预览"
+      aria-label={ariaLabel}
       className={classes}
       data-model={document.model}
       data-revision={document.revision}
     >
-      <p className="skin-preview__badge" data-testid="texture-revision">
+      <p className={styles.badge} data-testid="texture-revision">
         {document.model === "slim" ? "ALEX · 3PX" : "STEVE · 4PX"} / REV{" "}
         {String(textureRevision).padStart(3, "0")}
       </p>
@@ -880,7 +899,7 @@ export function SkinPreview({
               far: 100,
               position: [5.25, 2.8, 7.2],
             }}
-            className="skin-preview__canvas"
+            className={styles.canvas}
             dpr={[1, 2]}
             gl={{
               alpha: false,
@@ -907,17 +926,17 @@ export function SkinPreview({
       )}
 
       {showControls && webGL2Available ? (
-        <div className="skin-preview__controls">
+        <div className={styles.controls}>
           <div
             aria-label="预设视角"
-            className="skin-preview__view-buttons"
+            className={styles.viewButtons}
             role="group"
           >
             {CONTROL_VIEWS.map((item) => (
               <button
                 aria-label={`${CONTACT_SHEET_LABELS[item]}视角`}
                 aria-pressed={liveView === item}
-                className="skin-preview__button"
+                className={styles.button}
                 key={item}
                 onClick={() => applyCommand({ view: item })}
                 type="button"
@@ -929,13 +948,13 @@ export function SkinPreview({
 
           <div
             aria-label="预览动作"
-            className="skin-preview__mode-buttons"
+            className={styles.modeButtons}
             role="group"
           >
             <button
               aria-label="自动旋转"
               aria-pressed={liveAutoRotate && !reducedMotion}
-              className="skin-preview__button"
+              className={styles.button}
               disabled={reducedMotion}
               onClick={() => applyCommand({ autoRotate: !liveAutoRotate })}
               title={reducedMotion ? "系统已开启减少动态效果" : undefined}
@@ -948,7 +967,7 @@ export function SkinPreview({
                 livePose === "walk" ? "切换为静止姿态" : "切换为行走姿态"
               }
               aria-pressed={livePose === "walk"}
-              className="skin-preview__button"
+              className={styles.button}
               onClick={() =>
                 applyCommand({ pose: livePose === "walk" ? "idle" : "walk" })
               }
