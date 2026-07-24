@@ -2,12 +2,14 @@ import {
   SKIN_FACES,
   SKIN_LAYERS,
   SKIN_PARTS,
+  SKIN_SIZE,
   type PixelPoint,
   type PixelRect,
   type SkinFace,
   type SkinLayer,
   type SkinModel,
   type SkinPart,
+  type SkinSize,
   type SurfacePoint,
   type SurfaceRef,
   type SurfaceSize,
@@ -68,22 +70,31 @@ function getBoxLayout(
   part: SkinPart,
   layer: SkinLayer,
   model: SkinModel,
+  size: SkinSize,
 ): BoxLayout {
   const layout = BOX_LAYOUTS[part][layer];
+  const scale = size / SKIN_SIZE;
   return {
-    ...layout,
-    width: layout.width === "arm" ? (model === "slim" ? 3 : 4) : layout.width,
+    u: layout.u * scale,
+    v: layout.v * scale,
+    width:
+      (layout.width === "arm" ? (model === "slim" ? 3 : 4) : layout.width) *
+      scale,
+    height: layout.height * scale,
+    depth: layout.depth * scale,
   };
 }
 
 export function getSurfaceRect(
   surface: SurfaceRef,
   model: SkinModel,
+  size: SkinSize = SKIN_SIZE,
 ): PixelRect {
   const { u, v, width, height, depth } = getBoxLayout(
     surface.part,
     surface.layer,
     model,
+    size,
   );
   switch (surface.face) {
     case "top":
@@ -104,8 +115,9 @@ export function getSurfaceRect(
 export function getSurfaceSize(
   surface: SurfaceRef,
   model: SkinModel,
+  size: SkinSize = SKIN_SIZE,
 ): SurfaceSize {
-  const { width, height } = getSurfaceRect(surface, model);
+  const { width, height } = getSurfaceRect(surface, model, size);
   return { width, height };
 }
 
@@ -114,8 +126,9 @@ export function surfaceToUv(
   surfaceX: number,
   surfaceY: number,
   model: SkinModel,
+  size: SkinSize = SKIN_SIZE,
 ): PixelPoint {
-  const rect = getSurfaceRect(surface, model);
+  const rect = getSurfaceRect(surface, model, size);
   assertIntegerInRange(surfaceX, 0, rect.width - 1, "面内 x");
   assertIntegerInRange(surfaceY, 0, rect.height - 1, "面内 y");
   return { x: rect.x + surfaceX, y: rect.y + surfaceY };
@@ -127,9 +140,10 @@ export function uvToSurface(
   uvY: number,
   model: SkinModel,
   layer?: SkinLayer,
+  size: SkinSize = SKIN_SIZE,
 ): SurfacePoint[] {
-  assertIntegerInRange(uvX, 0, 63, "UV x");
-  assertIntegerInRange(uvY, 0, 63, "UV y");
+  assertIntegerInRange(uvX, 0, size - 1, "UV x");
+  assertIntegerInRange(uvY, 0, size - 1, "UV y");
   const matches: SurfacePoint[] = [];
   const layers = layer ? [layer] : SKIN_LAYERS;
 
@@ -141,7 +155,7 @@ export function uvToSurface(
           layer: candidateLayer,
           face,
         } satisfies SurfaceRef;
-        const rect = getSurfaceRect(surface, model);
+        const rect = getSurfaceRect(surface, model, size);
         if (
           uvX >= rect.x &&
           uvX < rect.x + rect.width &&
@@ -156,14 +170,17 @@ export function uvToSurface(
   return matches;
 }
 
-export function listSurfaces(model: SkinModel): Array<SurfaceRef & PixelRect> {
+export function listSurfaces(
+  model: SkinModel,
+  size: SkinSize = SKIN_SIZE,
+): Array<SurfaceRef & PixelRect> {
   return SKIN_PARTS.flatMap((part) =>
     SKIN_LAYERS.flatMap((layer) =>
       SKIN_FACES.map((face) => ({
         part,
         layer,
         face,
-        ...getSurfaceRect({ part, layer, face }, model),
+        ...getSurfaceRect({ part, layer, face }, model, size),
       })),
     ),
   );

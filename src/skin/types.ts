@@ -1,7 +1,10 @@
 export const SKIN_SIZE = 64 as const;
+export const MAX_SKIN_SIZE = 128 as const;
+export const SUPPORTED_SKIN_SIZES = [SKIN_SIZE, MAX_SKIN_SIZE] as const;
 export const SKIN_PIXEL_COUNT = SKIN_SIZE * SKIN_SIZE;
 export const RGBA_CHANNELS = 4 as const;
 
+export type SkinSize = (typeof SUPPORTED_SKIN_SIZES)[number];
 export type SkinModel = "classic" | "slim";
 export type SkinPart =
   | "head"
@@ -16,6 +19,7 @@ export type SkinFace = "front" | "back" | "left" | "right" | "top" | "bottom";
 export interface SkinDocument {
   pixels: Uint8ClampedArray;
   model: SkinModel;
+  size: SkinSize;
   revision: number;
 }
 
@@ -88,13 +92,86 @@ export interface MirrorOperation {
   region?: PixelRect;
 }
 
+/** Draws one pixel in a face's local external-observer coordinates. */
+export interface SurfacePixelOperation extends PixelPoint {
+  type: "surfacePixel";
+  surface: SurfaceRef;
+  color: RgbaHex;
+}
+
+/** Draws a rectangle in face-local coordinates. */
+export interface SurfaceRectOperation extends PixelRect {
+  type: "surfaceRect";
+  surface: SurfaceRef;
+  color: RgbaHex;
+  filled?: boolean;
+}
+
+/** Draws a line in face-local coordinates. */
+export interface SurfaceLineOperation {
+  type: "surfaceLine";
+  surface: SurfaceRef;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: RgbaHex;
+}
+
+/** Flood-fills within one face only (does not spill across UV faces). */
+export interface SurfaceFloodFillOperation extends PixelPoint {
+  type: "surfaceFloodFill";
+  surface: SurfaceRef;
+  color: RgbaHex;
+}
+
+/** Replaces a color on one face, optionally limited to a local rect. */
+export interface SurfaceReplaceOperation {
+  type: "surfaceReplace";
+  surface: SurfaceRef;
+  from: RgbaHex;
+  to: RgbaHex;
+  region?: PixelRect;
+}
+
+/** Copies one face onto another of the same size, with optional flips. */
+export interface CopySurfaceOperation {
+  type: "copySurface";
+  from: SurfaceRef;
+  to: SurfaceRef;
+  flipHorizontal?: boolean;
+  flipVertical?: boolean;
+}
+
+/**
+ * Copies every face of one body part onto another.
+ * For left/right limb pairs, left↔right faces are remapped and each face is
+ * flipped horizontally by default so the result looks mirrored.
+ */
+export interface CopyPartOperation {
+  type: "copyPart";
+  fromPart: SkinPart;
+  toPart: SkinPart;
+  /** Defaults to both layers. */
+  layers?: "inner" | "outer" | "both";
+  /** Defaults to true when copying between left/right counterparts. */
+  flipHorizontal?: boolean;
+}
+
 export type SkinOperation =
   | PixelOperation
   | RectOperation
   | LineOperation
   | FloodFillOperation
   | ReplaceOperation
-  | MirrorOperation;
+  | MirrorOperation
+  | SurfacePixelOperation
+  | SurfaceRectOperation
+  | SurfaceLineOperation
+  | SurfaceFloodFillOperation
+  | SurfaceReplaceOperation
+  | CopySurfaceOperation
+  | CopyPartOperation;
 
 export type DrawOrigin = "manual" | "ai";
 

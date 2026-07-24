@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { createBlankSkin, getPixel } from "./document";
 import { applySkinOperations, SkinOperationError } from "./operations";
 import type { SkinOperation, SurfaceRef } from "./types";
@@ -99,5 +99,98 @@ describe("skin operations", () => {
     ]);
     expect(result.affectedPixels).toBe(4096);
     expect(getPixel(result.document, 63, 63)).toBe("#12345678");
+  });
+
+  it("edits and flood-fills the full 128x128 document", () => {
+    const result = applySkinOperations(createBlankSkin("slim", 128), [
+      { type: "pixel", x: 127, y: 127, color: "#FFFFFFFF" },
+      { type: "floodFill", x: 0, y: 0, color: "#12345678" },
+    ]);
+    expect(result.affectedPixels).toBe(128 * 128);
+    expect(getPixel(result.document, 0, 0)).toBe("#12345678");
+    expect(getPixel(result.document, 127, 127)).toBe("#FFFFFFFF");
+  });
+
+  it("draws and flood-fills in face-local surface coordinates", () => {
+    const surface: SurfaceRef = { part: "head", layer: "inner", face: "front" };
+    const result = applySkinOperations(createBlankSkin(), [
+      {
+        type: "surfaceRect",
+        surface,
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 8,
+        color: "#FFFFFFFF",
+        filled: false,
+      },
+      {
+        type: "surfaceFloodFill",
+        surface,
+        x: 3,
+        y: 3,
+        color: "#22AA66FF",
+      },
+      {
+        type: "surfacePixel",
+        surface,
+        x: 1,
+        y: 1,
+        color: "#FF00FFFF",
+      },
+    ]).document;
+
+    const filled = surfaceToUv(surface, 3, 3, "classic");
+    const border = surfaceToUv(surface, 0, 0, "classic");
+    const accent = surfaceToUv(surface, 1, 1, "classic");
+    expect(getPixel(result, filled.x, filled.y)).toBe("#22AA66FF");
+    expect(getPixel(result, border.x, border.y)).toBe("#FFFFFFFF");
+    expect(getPixel(result, accent.x, accent.y)).toBe("#FF00FFFF");
+    // Surface flood fill must not spill into unrelated UV space.
+    expect(getPixel(result, 0, 16)).toBe("#00000000");
+  });
+
+  it("copies a right arm onto the left arm with horizontal symmetry", () => {
+    const sourceFace: SurfaceRef = {
+      part: "rightArm",
+      layer: "inner",
+      face: "front",
+    };
+    const painted = applySkinOperations(createBlankSkin(), [
+      {
+        type: "surfacePixel",
+        surface: sourceFace,
+        x: 0,
+        y: 0,
+        color: "#AA0000FF",
+      },
+      {
+        type: "surfacePixel",
+        surface: sourceFace,
+        x: 3,
+        y: 0,
+        color: "#0000AAFF",
+      },
+    ]).document;
+
+    const mirrored = applySkinOperations(painted, [
+      {
+        type: "copyPart",
+        fromPart: "rightArm",
+        toPart: "leftArm",
+        layers: "inner",
+      },
+    ]).document;
+
+    const leftFace: SurfaceRef = {
+      part: "leftArm",
+      layer: "inner",
+      face: "front",
+    };
+    const left = surfaceToUv(leftFace, 0, 0, "classic");
+    const right = surfaceToUv(leftFace, 3, 0, "classic");
+    // Horizontal flip: right arm's left edge becomes left arm's right edge.
+    expect(getPixel(mirrored, left.x, left.y)).toBe("#0000AAFF");
+    expect(getPixel(mirrored, right.x, right.y)).toBe("#AA0000FF");
   });
 });

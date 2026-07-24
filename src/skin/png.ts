@@ -1,11 +1,17 @@
 import { createSkinDocument } from "./document";
 import {
   RGBA_CHANNELS,
-  SKIN_PIXEL_COUNT,
+  MAX_SKIN_SIZE,
   SKIN_SIZE,
+  SKIN_FACES,
   type SkinDocument,
+  type SkinFace,
   type SkinModel,
+  type SkinPart,
+  type SkinSize,
+  type SurfaceRef,
 } from "./types";
+import { getSurfaceRect, getSurfaceSize, surfaceToUv } from "./uv";
 
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const textEncoder = new TextEncoder();
@@ -17,14 +23,15 @@ export class SkinPngError extends Error {
   }
 }
 
-/** Encodes the exact 64x64 RGBA document without canvas resampling. */
+/** Encodes the exact 64x64 or 128x128 RGBA document without resampling. */
 export async function exportSkinPng(document: SkinDocument): Promise<Blob> {
-  if (document.pixels.length !== SKIN_PIXEL_COUNT * RGBA_CHANNELS) {
-    throw new SkinPngError("皮肤文档不是有效的 64×64 RGBA 像素。");
+  const size = document.size;
+  if (document.pixels.length !== size * size * RGBA_CHANNELS) {
+    throw new SkinPngError(`皮肤文档不是有效的 ${size}×${size} RGBA 像素。`);
   }
-  const scanlines = new Uint8Array(SKIN_SIZE * (1 + SKIN_SIZE * RGBA_CHANNELS));
-  const rowBytes = SKIN_SIZE * RGBA_CHANNELS;
-  for (let y = 0; y < SKIN_SIZE; y += 1) {
+  const scanlines = new Uint8Array(size * (1 + size * RGBA_CHANNELS));
+  const rowBytes = size * RGBA_CHANNELS;
+  for (let y = 0; y < size; y += 1) {
     const destination = y * (rowBytes + 1);
     scanlines[destination] = 0;
     scanlines.set(
@@ -39,8 +46,8 @@ export async function exportSkinPng(document: SkinDocument): Promise<Blob> {
   );
   const ihdr = new Uint8Array(13);
   const view = new DataView(ihdr.buffer);
-  view.setUint32(0, SKIN_SIZE);
-  view.setUint32(4, SKIN_SIZE);
+  view.setUint32(0, size);
+  view.setUint32(4, size);
   ihdr[8] = 8; // bit depth
   ihdr[9] = 6; // RGBA
   ihdr[10] = 0; // compression
@@ -56,7 +63,7 @@ export async function exportSkinPng(document: SkinDocument): Promise<Blob> {
   return new Blob([toArrayBuffer(png)], { type: "image/png" });
 }
 
-/** Decodes a modern 64x64, 8-bit, non-interlaced PNG to a canonical RGBA document. */
+/** Decodes Java legacy, Java modern, or Bedrock HD humanoid skin PNGs. */
 export async function importSkinPng(
   blob: Blob,
   model?: SkinModel,
@@ -111,13 +118,18 @@ export async function importSkinPng(
     cursor = dataEnd + 4;
   }
 
-  if (width !== SKIN_SIZE || height !== SKIN_SIZE) {
-    throw new SkinPngError(`仅支持 64×64 皮肤，收到：${width}×${height}`);
+  const isLegacy = width === SKIN_SIZE && height === 32;
+  const isModern =
+    width === height && (width === SKIN_SIZE || width === MAX_SKIN_SIZE);
+  if (!isLegacy && !isModern) {
+    throw new SkinPngError(
+      `仅支持 64×32、64×64 或 128×128 人形皮肤，收到：${width}×${height}`,
+    );
   }
   if (bitDepth !== 8)
     throw new SkinPngError(`仅支持 8 位 PNG，收到位深：${bitDepth}`);
-  if (interlace !== 0)
-    throw new SkinPngError("暂不支持交错 PNG，请先导出为非交错 64×64 PNG。");
+  if (interlace !== 0 && interlace !== 1)
+    throw new SkinPngError(`PNG 使用了未知交错方式：${interlace}`);
   if (![0, 2, 3, 4, 6].includes(colorType))
     throw new SkinPngError(`不支持 PNG 颜色类型：${colorType}`);
   if (idatChunks.length === 0) throw new SkinPngError("PNG 不包含像素数据。");
@@ -126,8 +138,12 @@ export async function importSkinPng(
   }
 
   const channels = channelsForColorType(colorType);
-  const rowBytes = width * channels;
-  const expectedLength = height * (rowBytes + 1);
+  const expectedLength = packedScanlineLength(
+    width,
+    height,
+    channels,
+    interlace,
+  );
   const packed = await transformBytes(
     concatBytes(...idatChunks),
     new DecompressionStream("deflate"),
@@ -138,21 +154,46 @@ export async function importSkinPng(
       `PNG 解压后的像素长度无效：应为 ${expectedLength}，收到 ${packed.length}`,
     );
   }
-  const raw = unfilter(packed, width, height, channels);
-  const pixels = convertToRgba(raw, colorType, palette, transparency);
-  return createSkinDocument(pixels, model ?? inferSkinModel(pixels));
+  const raw =
+    interlace === 1
+      ? deinterlaceAdam7(packed, width, height, channels)
+      : unfilter(packed, width, height, channels);
+  const decoded = convertToRgba(
+    raw,
+    width * height,
+    colorType,
+    palette,
+    transparency,
+  );
+  const pixels = isLegacy ? upgradeLegacySkin(decoded) : decoded;
+  const inferredModel = isLegacy
+    ? "classic"
+    : inferSkinModel(pixels, width as SkinSize);
+  return createSkinDocument(pixels, model ?? inferredModel);
 }
 
 export const encodeSkinPng = exportSkinPng;
 export const decodeSkinPng = importSkinPng;
 
-export function inferSkinModel(pixels: Uint8ClampedArray): SkinModel {
+export function inferSkinModel(
+  pixels: Uint8ClampedArray,
+  size: SkinSize = pixels.length ===
+  MAX_SKIN_SIZE * MAX_SKIN_SIZE * RGBA_CHANNELS
+    ? MAX_SKIN_SIZE
+    : SKIN_SIZE,
+): SkinModel {
+  const scale = size / SKIN_SIZE;
   const unusedSlimAreas = [
     { x: 50, y: 16, width: 2, height: 4 },
     { x: 54, y: 20, width: 2, height: 12 },
     { x: 42, y: 48, width: 2, height: 4 },
     { x: 46, y: 52, width: 2, height: 12 },
-  ];
+  ].map((area) => ({
+    x: area.x * scale,
+    y: area.y * scale,
+    width: area.width * scale,
+    height: area.height * scale,
+  }));
   const everyAreaIs = (
     red: number,
     green: number,
@@ -196,8 +237,7 @@ export function inferSkinModel(pixels: Uint8ClampedArray): SkinModel {
   ): boolean {
     for (let row = y; row < y + height; row += 1) {
       for (let column = x; column < x + width; column += 1) {
-        if (!predicate((row * SKIN_SIZE + column) * RGBA_CHANNELS))
-          return false;
+        if (!predicate((row * size + column) * RGBA_CHANNELS)) return false;
       }
     }
     return true;
@@ -212,7 +252,7 @@ export function inferSkinModel(pixels: Uint8ClampedArray): SkinModel {
   ): boolean {
     for (let row = y; row < y + height; row += 1) {
       for (let column = x; column < x + width; column += 1) {
-        if (predicate((row * SKIN_SIZE + column) * RGBA_CHANNELS)) return true;
+        if (predicate((row * size + column) * RGBA_CHANNELS)) return true;
       }
     }
     return false;
@@ -276,15 +316,83 @@ function unfilter(
   return output;
 }
 
+const ADAM7_PASSES = [
+  { x: 0, y: 0, stepX: 8, stepY: 8 },
+  { x: 4, y: 0, stepX: 8, stepY: 8 },
+  { x: 0, y: 4, stepX: 4, stepY: 8 },
+  { x: 2, y: 0, stepX: 4, stepY: 4 },
+  { x: 0, y: 2, stepX: 2, stepY: 4 },
+  { x: 1, y: 0, stepX: 2, stepY: 2 },
+  { x: 0, y: 1, stepX: 1, stepY: 2 },
+] as const;
+
+function packedScanlineLength(
+  width: number,
+  height: number,
+  channels: number,
+  interlace: number,
+): number {
+  if (interlace === 0) return height * (width * channels + 1);
+  return ADAM7_PASSES.reduce((total, pass) => {
+    const passWidth = passSize(width, pass.x, pass.stepX);
+    const passHeight = passSize(height, pass.y, pass.stepY);
+    return passWidth === 0 || passHeight === 0
+      ? total
+      : total + passHeight * (passWidth * channels + 1);
+  }, 0);
+}
+
+function deinterlaceAdam7(
+  packed: Uint8Array,
+  width: number,
+  height: number,
+  channels: number,
+): Uint8Array {
+  const output = new Uint8Array(width * height * channels);
+  let packedOffset = 0;
+
+  for (const pass of ADAM7_PASSES) {
+    const passWidth = passSize(width, pass.x, pass.stepX);
+    const passHeight = passSize(height, pass.y, pass.stepY);
+    if (passWidth === 0 || passHeight === 0) continue;
+    const passLength = passHeight * (passWidth * channels + 1);
+    const rawPass = unfilter(
+      packed.subarray(packedOffset, packedOffset + passLength),
+      passWidth,
+      passHeight,
+      channels,
+    );
+    packedOffset += passLength;
+
+    for (let passY = 0; passY < passHeight; passY += 1) {
+      for (let passX = 0; passX < passWidth; passX += 1) {
+        const source = (passY * passWidth + passX) * channels;
+        const x = pass.x + passX * pass.stepX;
+        const y = pass.y + passY * pass.stepY;
+        output.set(
+          rawPass.subarray(source, source + channels),
+          (y * width + x) * channels,
+        );
+      }
+    }
+  }
+  return output;
+}
+
+function passSize(total: number, start: number, step: number): number {
+  return total <= start ? 0 : Math.ceil((total - start) / step);
+}
+
 function convertToRgba(
   raw: Uint8Array,
+  pixelCount: number,
   colorType: number,
   palette?: Uint8Array,
   transparency?: Uint8Array,
 ): Uint8ClampedArray {
   const channels = channelsForColorType(colorType);
-  const output = new Uint8ClampedArray(SKIN_PIXEL_COUNT * RGBA_CHANNELS);
-  for (let pixel = 0; pixel < SKIN_PIXEL_COUNT; pixel += 1) {
+  const output = new Uint8ClampedArray(pixelCount * RGBA_CHANNELS);
+  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     const source = pixel * channels;
     const destination = pixel * RGBA_CHANNELS;
     if (colorType === 6) {
@@ -293,7 +401,14 @@ function convertToRgba(
       output[destination] = raw[source];
       output[destination + 1] = raw[source + 1];
       output[destination + 2] = raw[source + 2];
-      output[destination + 3] = 255;
+      output[destination + 3] =
+        transparency &&
+        transparency.length >= 6 &&
+        raw[source] === readUint16(transparency, 0) &&
+        raw[source + 1] === readUint16(transparency, 2) &&
+        raw[source + 2] === readUint16(transparency, 4)
+          ? 0
+          : 255;
     } else if (colorType === 4) {
       output[destination] = raw[source];
       output[destination + 1] = raw[source];
@@ -303,7 +418,12 @@ function convertToRgba(
       output[destination] = raw[source];
       output[destination + 1] = raw[source];
       output[destination + 2] = raw[source];
-      output[destination + 3] = 255;
+      output[destination + 3] =
+        transparency &&
+        transparency.length >= 2 &&
+        raw[source] === readUint16(transparency, 0)
+          ? 0
+          : 255;
     } else {
       const index = raw[source];
       const paletteOffset = index * 3;
@@ -316,6 +436,82 @@ function convertToRgba(
     }
   }
   return output;
+}
+
+function upgradeLegacySkin(legacyPixels: Uint8ClampedArray): Uint8ClampedArray {
+  const pixels = new Uint8ClampedArray(SKIN_SIZE * SKIN_SIZE * RGBA_CHANNELS);
+  pixels.set(legacyPixels);
+  if (!hasTransparentPixel(legacyPixels)) clearLegacyHatOverlay(pixels);
+  copyMirroredLegacyPart(pixels, "rightArm", "leftArm");
+  copyMirroredLegacyPart(pixels, "rightLeg", "leftLeg");
+  return pixels;
+}
+
+function hasTransparentPixel(pixels: Uint8ClampedArray): boolean {
+  for (let offset = 3; offset < pixels.length; offset += RGBA_CHANNELS) {
+    if (pixels[offset] !== 255) return true;
+  }
+  return false;
+}
+
+function clearLegacyHatOverlay(pixels: Uint8ClampedArray): void {
+  for (const face of SKIN_FACES) {
+    const rect = getSurfaceRect(
+      { part: "head", layer: "outer", face },
+      "classic",
+    );
+    for (let y = rect.y; y < rect.y + rect.height; y += 1) {
+      for (let x = rect.x; x < rect.x + rect.width; x += 1) {
+        const offset = (y * SKIN_SIZE + x) * RGBA_CHANNELS;
+        pixels.fill(0, offset, offset + RGBA_CHANNELS);
+      }
+    }
+  }
+}
+
+function copyMirroredLegacyPart(
+  pixels: Uint8ClampedArray,
+  fromPart: SkinPart,
+  toPart: SkinPart,
+): void {
+  const snapshot = new Uint8ClampedArray(pixels);
+  for (const sourceFace of SKIN_FACES) {
+    const targetFace = mirrorFace(sourceFace);
+    const from = {
+      part: fromPart,
+      layer: "inner",
+      face: sourceFace,
+    } satisfies SurfaceRef;
+    const to = {
+      part: toPart,
+      layer: "inner",
+      face: targetFace,
+    } satisfies SurfaceRef;
+    const surfaceSize = getSurfaceSize(from, "classic");
+    for (let y = 0; y < surfaceSize.height; y += 1) {
+      for (let x = 0; x < surfaceSize.width; x += 1) {
+        const source = surfaceToUv(
+          from,
+          surfaceSize.width - 1 - x,
+          y,
+          "classic",
+        );
+        const target = surfaceToUv(to, x, y, "classic");
+        const sourceOffset = (source.y * SKIN_SIZE + source.x) * RGBA_CHANNELS;
+        const targetOffset = (target.y * SKIN_SIZE + target.x) * RGBA_CHANNELS;
+        pixels.set(
+          snapshot.subarray(sourceOffset, sourceOffset + RGBA_CHANNELS),
+          targetOffset,
+        );
+      }
+    }
+  }
+}
+
+function mirrorFace(face: SkinFace): SkinFace {
+  if (face === "left") return "right";
+  if (face === "right") return "left";
+  return face;
 }
 
 function paeth(left: number, up: number, upLeft: number): number {
@@ -358,6 +554,10 @@ function crc32(bytes: Uint8Array): number {
 
 function readUint32(bytes: Uint8Array, offset: number): number {
   return new DataView(bytes.buffer, bytes.byteOffset + offset, 4).getUint32(0);
+}
+
+function readUint16(bytes: Uint8Array, offset: number): number {
+  return new DataView(bytes.buffer, bytes.byteOffset + offset, 2).getUint16(0);
 }
 
 function concatBytes(
@@ -406,8 +606,8 @@ async function readStream(
     if (done) break;
     totalBytes += value.byteLength;
     if (totalBytes > maximumBytes) {
-      await reader.cancel("PNG 解压数据超出 64×64 像素上限。");
-      throw new SkinPngError("PNG 解压数据超出 64×64 像素上限。");
+      await reader.cancel("PNG 解压数据超出支持的皮肤像素上限。");
+      throw new SkinPngError("PNG 解压数据超出支持的皮肤像素上限。");
     }
     chunks.push(new Uint8Array(value));
   }

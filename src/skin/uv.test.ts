@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
   SKIN_FACES,
   SKIN_LAYERS,
@@ -43,6 +43,37 @@ describe.each<SkinModel>(["classic", "slim"])("%s UV mapping", (model) => {
       }
     }
   });
+});
+
+describe("128x128 UV mapping", () => {
+  it.each<SkinModel>(["classic", "slim"])(
+    "scales every %s surface and round-trips its pixels",
+    (model) => {
+      for (const part of SKIN_PARTS) {
+        for (const layer of SKIN_LAYERS) {
+          for (const face of SKIN_FACES) {
+            const surface = { part, layer, face } satisfies SurfaceRef;
+            const size = getSurfaceSize(surface, model, 128);
+            const uv = surfaceToUv(
+              surface,
+              size.width - 1,
+              size.height - 1,
+              model,
+              128,
+            );
+            expect(uvToSurface(uv.x, uv.y, model, layer, 128)).toContainEqual({
+              surface,
+              x: size.width - 1,
+              y: size.height - 1,
+            });
+            const rect = getSurfaceRect(surface, model, 128);
+            expect(rect.x + rect.width).toBeLessThanOrEqual(128);
+            expect(rect.y + rect.height).toBeLessThanOrEqual(128);
+          }
+        }
+      }
+    },
+  );
 });
 
 describe("canonical atlas positions", () => {

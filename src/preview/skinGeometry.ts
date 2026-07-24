@@ -4,7 +4,14 @@ import {
   type BufferAttribute,
 } from "three";
 
-import type { SkinFace, SkinLayer, SkinModel, SkinPart } from "../skin/types";
+import {
+  SKIN_SIZE,
+  type SkinFace,
+  type SkinLayer,
+  type SkinModel,
+  type SkinPart,
+  type SkinSize,
+} from "../skin/types";
 
 export interface SkinTextureBox {
   u: number;
@@ -52,15 +59,23 @@ export function getSkinTextureBox(
   part: SkinPart,
   layer: SkinLayer,
   model: SkinModel,
+  size: SkinSize = SKIN_SIZE,
 ): SkinTextureBox {
   const source = layer === "inner" ? INNER_TEXTURE_BOXES : OUTER_TEXTURE_BOXES;
   const box = source[part];
+  const scale = size / SKIN_SIZE;
+  const width =
+    model === "slim" && (part === "rightArm" || part === "leftArm")
+      ? 3
+      : box.width;
 
-  if (model === "slim" && (part === "rightArm" || part === "leftArm")) {
-    return { ...box, width: 3 };
-  }
-
-  return { ...box };
+  return {
+    u: box.u * scale,
+    v: box.v * scale,
+    width: width * scale,
+    height: box.height * scale,
+    depth: box.depth * scale,
+  };
 }
 
 export function getSkinPartDimensions(
@@ -124,11 +139,12 @@ function writeFaceUvs(
   faceIndex: number,
   face: SkinFace,
   rectangle: UvRectangle,
+  textureSize: SkinSize,
 ): void {
-  const left = rectangle.x / 64;
-  const right = (rectangle.x + rectangle.width) / 64;
-  const top = 1 - rectangle.y / 64;
-  const bottom = 1 - (rectangle.y + rectangle.height) / 64;
+  const left = rectangle.x / textureSize;
+  const right = (rectangle.x + rectangle.width) / textureSize;
+  const top = 1 - rectangle.y / textureSize;
+  const bottom = 1 - (rectangle.y + rectangle.height) / textureSize;
   const offset = faceIndex * 8;
 
   // BoxGeometry emits the bottom plane with its Z rows reversed relative to
@@ -145,6 +161,7 @@ function writeFaceUvs(
 export function applyMinecraftSkinUvs(
   geometry: BoxGeometry,
   textureBox: SkinTextureBox,
+  textureSize: SkinSize = SKIN_SIZE,
 ): BoxGeometry {
   const uv = new Float32Array(24 * 2);
 
@@ -155,6 +172,7 @@ export function applyMinecraftSkinUvs(
       materialIndex,
       face,
       getSkinFaceUvRectangle(textureBox, face),
+      textureSize,
     );
   }
 
@@ -167,6 +185,7 @@ export function createSkinBoxGeometry(
   dimensions: SkinPartDimensions,
   textureBox: SkinTextureBox,
   inflate = 0,
+  textureSize: SkinSize = SKIN_SIZE,
 ): BoxGeometry {
   const geometry = new BoxGeometry(
     dimensions.width + inflate * 2,
@@ -174,7 +193,7 @@ export function createSkinBoxGeometry(
     dimensions.depth + inflate * 2,
   );
 
-  return applyMinecraftSkinUvs(geometry, textureBox);
+  return applyMinecraftSkinUvs(geometry, textureBox, textureSize);
 }
 
 export function readFaceUvCorners(

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import { getSurfaceRect } from "../skin/uv";
 import {
@@ -106,5 +106,29 @@ describe("Minecraft 3D skin geometry", () => {
     expect(getSkinPartDimensions("body", "slim")).toEqual(
       getSkinPartDimensions("body", "classic"),
     );
+  });
+
+  it("normalizes 128x128 UV boxes to the same 3D face coordinates", () => {
+    const geometry64 = createSkinBoxGeometry(
+      getSkinPartDimensions("leftArm", "slim"),
+      getSkinTextureBox("leftArm", "outer", "slim", 64),
+      0,
+      64,
+    );
+    const geometry128 = createSkinBoxGeometry(
+      getSkinPartDimensions("leftArm", "slim"),
+      getSkinTextureBox("leftArm", "outer", "slim", 128),
+      0,
+      128,
+    );
+
+    for (const face of SKIN_FACES) {
+      expect(readFaceUvCorners(geometry128, face)).toEqual(
+        readFaceUvCorners(geometry64, face),
+      );
+    }
+
+    geometry64.dispose();
+    geometry128.dispose();
   });
 });

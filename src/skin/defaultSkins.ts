@@ -2,8 +2,10 @@ import { createSkinDocument } from "./document";
 import {
   RGBA_CHANNELS,
   SKIN_PIXEL_COUNT,
+  SKIN_SIZE,
   type SkinDocument,
   type SkinModel,
+  type SkinSize,
 } from "./types";
 
 interface EncodedSkin {
@@ -167,8 +169,30 @@ const DEFAULT_PIXELS: Record<SkinModel, Uint8ClampedArray> = {
   slim: decodePixels(ALEX),
 };
 
-export function createDefaultSkin(model: SkinModel = "classic"): SkinDocument {
-  return createSkinDocument(DEFAULT_PIXELS[model], model);
+export function createDefaultSkin(
+  model: SkinModel = "classic",
+  size: SkinSize = SKIN_SIZE,
+): SkinDocument {
+  if (size === SKIN_SIZE)
+    return createSkinDocument(DEFAULT_PIXELS[model], model);
+  const pixels = new Uint8ClampedArray(size * size * RGBA_CHANNELS);
+  const scale = size / SKIN_SIZE;
+  for (let y = 0; y < SKIN_SIZE; y += 1) {
+    for (let x = 0; x < SKIN_SIZE; x += 1) {
+      const source = (y * SKIN_SIZE + x) * RGBA_CHANNELS;
+      for (let dy = 0; dy < scale; dy += 1) {
+        for (let dx = 0; dx < scale; dx += 1) {
+          const target =
+            ((y * scale + dy) * size + x * scale + dx) * RGBA_CHANNELS;
+          pixels.set(
+            DEFAULT_PIXELS[model].subarray(source, source + RGBA_CHANNELS),
+            target,
+          );
+        }
+      }
+    }
+  }
+  return createSkinDocument(pixels, model);
 }
 
 function decodePixels({

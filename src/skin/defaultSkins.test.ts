@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { RGBA_CHANNELS, SKIN_PIXEL_COUNT } from "./types";
 import { createDefaultSkin } from "./defaultSkins";
 
