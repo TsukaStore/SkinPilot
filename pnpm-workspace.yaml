@@ -1,0 +1,9 @@
+# Single-package workspace. Hosts pnpm overrides for Vite+ aliases.
+packages:
+  - "."
+
+overrides:
+  # Point Vite consumers at the Vite+ core package.
+  vite: "npm:@voidzero-dev/vite-plus-core@0.2.5"
+  # Keep a single Vitest copy aligned with Vite+ (do not alias to vite-plus-test).
+  vitest: "4.1.10"
