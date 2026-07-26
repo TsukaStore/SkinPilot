@@ -85,6 +85,140 @@ describe("contextPolicy", () => {
     expect(JSON.stringify(pruned[2])).toContain("CCC");
   });
 
+  it("budgets user attachments separately from inspect images", () => {
+    const userImage = (filename: string, data: string) => ({
+      role: "user",
+      content: [
+        { type: "file", mediaType: "image/png", filename, data },
+        { type: "text", text: `参考 ${filename}` },
+      ],
+    });
+    const inspectImage = (id: string, filename: string, data: string) => ({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: id,
+          toolName: "inspectSkin",
+          output: {
+            type: "content",
+            value: [
+              { type: "text", text: `检查 ${id}` },
+              { type: "file", mediaType: "image/png", filename, data },
+            ],
+          },
+        },
+      ],
+    });
+    const messages = [
+      userImage("old-reference.png", "USER-OLD"),
+      inspectImage("1", "inspect-1.png", "INSPECT-1"),
+      userImage("middle-reference.png", "USER-MIDDLE"),
+      inspectImage("2", "inspect-2.png", "INSPECT-2"),
+      userImage("latest-reference.png", "USER-LATEST"),
+      inspectImage("3", "inspect-3.png", "INSPECT-3"),
+    ];
+
+    const { messages: pruned, stats } = pruneAgentMessages(messages, {
+      maxInspectImages: 2,
+      maxUserImageMessages: 2,
+      maxRecentUserTurns: 6,
+    });
+    const serialized = JSON.stringify(pruned);
+
+    expect(stats).toMatchObject({
+      keptInspectImages: 2,
+      droppedInspectImages: 1,
+      keptUserImageMessages: 2,
+      droppedUserImageMessages: 1,
+    });
+    expect(serialized).toContain(
+      "历史附件图片已从模型上下文省略：old-reference.png",
+    );
+    expect(serialized).not.toContain("USER-OLD");
+    expect(serialized).toContain("USER-MIDDLE");
+    expect(serialized).toContain("USER-LATEST");
+    expect(serialized).toContain("历史检查图已省略：inspect-1.png");
+    expect(serialized).not.toContain("INSPECT-1");
+    expect(serialized).toContain("INSPECT-2");
+    expect(serialized).toContain("INSPECT-3");
+  });
+
+  it("keeps two user image messages by default", () => {
+    const messages = ["first.png", "second.png", "third.png"].map(
+      (filename, index) => ({
+        role: "user",
+        content: [
+          {
+            type: "file",
+            mediaType: "image/png",
+            filename,
+            data: `IMAGE-${index}`,
+          },
+        ],
+      }),
+    );
+
+    const { messages: pruned, stats } = pruneAgentMessages(messages);
+    const serialized = JSON.stringify(pruned);
+
+    expect(stats.keptUserImageMessages).toBe(2);
+    expect(stats.droppedUserImageMessages).toBe(1);
+    expect(serialized).toContain("历史附件图片已从模型上下文省略：first.png");
+    expect(serialized).not.toContain("IMAGE-0");
+    expect(serialized).toContain("IMAGE-1");
+    expect(serialized).toContain("IMAGE-2");
+  });
+
+  it("does not classify a normal inspectSkin mention as a promoted image", () => {
+    const messages = [
+      {
+        role: "user",
+        content: [
+          {
+            type: "file",
+            mediaType: "image/png",
+            filename: "reference.png",
+            data: "USER-REFERENCE",
+          },
+          { type: "text", text: "参考这张图，完成后请 inspectSkin 复查" },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolName: "inspectSkin",
+            output: {
+              type: "content",
+              value: [
+                {
+                  type: "file",
+                  mediaType: "image/png",
+                  filename: "inspect.png",
+                  data: "INSPECT",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ];
+
+    const { messages: pruned, stats } = pruneAgentMessages(messages, {
+      maxInspectImages: 1,
+      maxUserImageMessages: 1,
+    });
+
+    expect(stats).toMatchObject({
+      keptInspectImages: 1,
+      keptUserImageMessages: 1,
+      droppedUserImageMessages: 0,
+    });
+    expect(JSON.stringify(pruned)).toContain("USER-REFERENCE");
+  });
+
   it("compresses older applySkinOperations payloads outside the hot window", () => {
     const messages = [
       { role: "user", content: "第一轮：改帽子" },

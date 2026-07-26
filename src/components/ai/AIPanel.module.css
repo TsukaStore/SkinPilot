@@ -489,6 +489,47 @@
   box-shadow: 3px 3px 0 #cbe5ef;
 }
 
+.message-image-link {
+  display: grid;
+  width: min(220px, 100%);
+  overflow: hidden;
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--paper);
+  border: 1.5px solid #8fc4dc;
+  box-shadow: 3px 3px 0 #cbe5ef;
+}
+
+.message-row.user .message-image-link {
+  justify-self: end;
+}
+
+.message-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background:
+    linear-gradient(45deg, #edf1e8 25%, transparent 25%) 0 0 / 14px 14px,
+    linear-gradient(45deg, transparent 75%, #edf1e8 75%) 0 0 / 14px 14px,
+    linear-gradient(45deg, transparent 75%, #edf1e8 75%) 7px -7px / 14px 14px,
+    linear-gradient(45deg, #edf1e8 25%, #fff 25%) 7px 7px / 14px 14px;
+  border-bottom: 1px solid #b8d9e7;
+}
+
+.message-image-link > span {
+  padding: 6px 8px;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-image-link:hover {
+  border-color: #387b9c;
+}
+
 .message-bubble .markdown-body {
   white-space: normal;
 }
@@ -723,10 +764,82 @@
   background: #fffaf0;
 }
 
+.chat-composer-drag-active {
+  box-shadow: inset 0 0 0 2px var(--grass);
+  background: #f7fced;
+}
+
+.pending-attachments {
+  display: flex;
+  min-width: 0;
+  gap: 7px;
+  padding: 2px 1px 5px;
+  overflow-x: auto;
+}
+
+.pending-attachment {
+  position: relative;
+  display: grid;
+  width: 68px;
+  flex: 0 0 68px;
+  gap: 4px;
+}
+
+.pending-attachment > img {
+  display: block;
+  width: 68px;
+  height: 56px;
+  object-fit: cover;
+  background: var(--paper);
+  border: 1.5px solid var(--line-dark);
+}
+
+.pending-attachment > button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  color: #fff;
+  background: rgba(57, 48, 37, 0.88);
+  border: 1px solid #fff;
+}
+
+.pending-attachment > button:hover:not(:disabled) {
+  background: var(--clay-dark);
+}
+
+.pending-attachment > span {
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 9px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-row {
   display: flex;
   align-items: flex-end;
   gap: 7px;
+}
+
+.attach-button {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1.5px solid var(--line-dark);
+}
+
+.attach-button:hover:not(:disabled) {
+  color: #fff;
+  background: var(--grass-dark);
 }
 
 .chat-input {

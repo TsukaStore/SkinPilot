@@ -795,9 +795,11 @@ export function bindWorkspaceAutosave(
     onError: () => useSkinStore.setState({ draftStatus: "error" }),
   });
 
+  const initialSkinState = useSkinStore.getState();
   const initialChatState = useChatSessionStore.getState();
+  let previousDocument = initialSkinState.document;
   let previousFingerprint = workspaceFingerprint(
-    useSkinStore.getState(),
+    initialSkinState,
     initialChatState.activeSessionId,
     initialChatState.sessions,
   );
@@ -811,8 +813,14 @@ export function bindWorkspaceAutosave(
       chatState.activeSessionId,
       chatState.sessions,
     );
-    if (nextFingerprint === previousFingerprint) return;
+    if (
+      nextFingerprint === previousFingerprint &&
+      state.document === previousDocument
+    ) {
+      return;
+    }
     previousFingerprint = nextFingerprint;
+    previousDocument = state.document;
     useSkinStore.setState({ draftStatus: "saving" });
     autosaver.schedule();
   };

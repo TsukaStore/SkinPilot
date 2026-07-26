@@ -2,6 +2,12 @@
   "name": "skinpilot",
   "private": true,
   "version": "0.1.0",
+  "description": "纯前端 Minecraft 皮肤编辑器，支持像素绘制、实时 3D 预览与浏览器内 AI 设计。",
+  "homepage": "https://skinpilot.amatsuka.net",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tsukastore/SkinPilot.git"
+  },
   "type": "module",
   "packageManager": "pnpm@11.15.1",
   "engines": {

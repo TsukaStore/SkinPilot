@@ -1,6 +1,7 @@
 import { useChat } from "@ai-sdk/react";
 import {
   DirectChatTransport,
+  isFileUIPart,
   isReasoningUIPart,
   isTextUIPart,
   isToolUIPart,
@@ -23,6 +24,14 @@ import {
   readChatHistoryFile,
 } from "../../ai/chatHistory";
 import { describeAIError } from "../../ai/errors";
+import {
+  IMAGE_ATTACHMENT_ACCEPT,
+  imageAttachmentLabel,
+  isStoredUserImagePart,
+  measureUserImageDataBytes,
+  prepareImageAttachments,
+  type PendingImageAttachment,
+} from "../../ai/imageAttachments";
 import {
   createBrowserSkinRuntime,
   type SkinAgentRuntime,
@@ -248,9 +257,13 @@ function ChatSession({
   workspaceGeneration: number;
 }) {
   const [input, setInput] = useState("");
+  const [attachments, setAttachments] = useState<PendingImageAttachment[]>([]);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
   const transaction = useMemo(
     () => new AITransactionController(runtime),
     [runtime],
@@ -314,7 +327,7 @@ function ChatSession({
   const running = status === "submitted" || status === "streaming";
   const contextNotice =
     messages.length >= 12
-      ? "对话较长：发给模型时会自动压缩旧检查图与工具细节；也可开新对话。"
+      ? "对话较长：本机历史仍完整，发给模型时会压缩旧附件、检查图与工具细节。"
       : null;
 
   // Publish transcript for project export.
@@ -371,17 +384,54 @@ function ChatSession({
     [finalizeTransaction, stop],
   );
 
+  const addImageFiles = async (files: FileList | null) => {
+    if (!files?.length || running || attachmentBusy) return;
+    setAttachmentBusy(true);
+    setLocalError(null);
+    try {
+      const chatState = useChatSessionStore.getState();
+      const storedImageDataBytes = chatState.sessions.reduce(
+        (total, session) => total + measureUserImageDataBytes(session.messages),
+        0,
+      );
+      const nextAttachments = await prepareImageAttachments(
+        files,
+        attachments,
+        storedImageDataBytes,
+      );
+      setAttachments((current) => [...current, ...nextAttachments]);
+    } catch (attachmentError) {
+      setLocalError(
+        attachmentError instanceof Error
+          ? attachmentError.message
+          : "无法添加图片。",
+      );
+    } finally {
+      setAttachmentBusy(false);
+      if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+    }
+  };
+
   const submitPrompt = async (text: string) => {
     const prompt = text.trim();
-    if (!prompt || running || transaction.isOpen) return;
+    if (
+      (!prompt && attachments.length === 0) ||
+      running ||
+      attachmentBusy ||
+      transaction.isOpen
+    ) {
+      return;
+    }
 
     onNoticeChange(null);
     setLocalError(null);
     clearError();
     try {
       transaction.begin();
+      const files = attachments.map((attachment) => attachment.part);
       setInput("");
-      await sendMessage({ text: prompt });
+      setAttachments([]);
+      await sendMessage(prompt ? { text: prompt, files } : { files });
     } catch (nextError) {
       setLocalError(describeAIError(nextError));
       finalizeTransaction();
@@ -432,6 +482,7 @@ function ChatSession({
           reasoningEnabled: connection.reasoningEnabled,
           reasoningEffort: connection.reasoningEffort,
         },
+        imagePolicy: "user",
       });
       downloadChatHistoryJson(history);
       onNoticeChange(null);
@@ -480,7 +531,7 @@ function ChatSession({
       <div className={styles.chatToolbar}>
         <span className={styles.chatToolbarNote}>
           {contextNotice ??
-            "工作区自动保存在本机；历史检查图在发给模型时会按策略省略。"}
+            "对话与附件保存在本机；发给模型时只携带最近的历史图片。"}
         </span>
         <div className={styles.chatToolbarActions}>
           <input
@@ -545,6 +596,29 @@ function ChatSession({
               </span>
               <div className={styles.messageContent}>
                 {message.parts.map((part, index) => {
+                  if (isFileUIPart(part) && isStoredUserImagePart(part)) {
+                    const label =
+                      imageAttachmentLabel(part) ?? `图片 ${index + 1}`;
+                    return (
+                      <a
+                        aria-label={`查看对话图片：${label}`}
+                        className={styles.messageImageLink}
+                        href={part.url}
+                        key={`${message.id}-${index}`}
+                        rel="noopener"
+                        target="_blank"
+                      >
+                        <img
+                          alt={`对话图片：${label}`}
+                          className={styles.messageImage}
+                          decoding="async"
+                          loading="lazy"
+                          src={part.url}
+                        />
+                        <span>{label}</span>
+                      </a>
+                    );
+                  }
                   if (isReasoningUIPart(part)) {
                     return (
                       <ReasoningActivity
@@ -584,7 +658,34 @@ function ChatSession({
       </div>
 
       <form
-        className={styles.chatComposer}
+        className={cx(
+          styles.chatComposer,
+          dragActive && styles.chatComposerDragActive,
+        )}
+        onDragEnter={(event) => {
+          if (!running && event.dataTransfer.types.includes("Files")) {
+            event.preventDefault();
+            setDragActive(true);
+          }
+        }}
+        onDragLeave={(event) => {
+          if (
+            !event.currentTarget.contains(event.relatedTarget as Node | null)
+          ) {
+            setDragActive(false);
+          }
+        }}
+        onDragOver={(event) => {
+          if (!running && event.dataTransfer.types.includes("Files")) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+          }
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragActive(false);
+          void addImageFiles(event.dataTransfer.files);
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           if (running) void stopRun();
@@ -600,13 +701,63 @@ function ChatSession({
             {notice}
           </div>
         ) : null}
+        {attachments.length > 0 ? (
+          <div aria-label="待发送图片" className={styles.pendingAttachments}>
+            {attachments.map((attachment) => {
+              const label = imageAttachmentLabel(attachment.part) ?? "图片参考";
+              return (
+                <div className={styles.pendingAttachment} key={attachment.id}>
+                  <img alt={`待发送图片：${label}`} src={attachment.part.url} />
+                  <button
+                    aria-label={`移除图片：${label}`}
+                    disabled={attachmentBusy || running}
+                    onClick={() =>
+                      setAttachments((current) =>
+                        current.filter((item) => item.id !== attachment.id),
+                      )
+                    }
+                    title="移除图片"
+                    type="button"
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                  <span title={label}>{label}</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
         <div className={styles.composerRow}>
+          <input
+            accept={IMAGE_ATTACHMENT_ACCEPT}
+            aria-label="添加对话图片"
+            className="sr-only"
+            multiple
+            onChange={(event) => void addImageFiles(event.target.files)}
+            ref={attachmentInputRef}
+            type="file"
+          />
+          <button
+            aria-label="添加图片"
+            className={styles.attachButton}
+            disabled={running || attachmentBusy}
+            onClick={() => attachmentInputRef.current?.click()}
+            title="添加图片"
+            type="button"
+          >
+            <Icon name="image" />
+          </button>
           <textarea
             aria-label="告诉 AI 如何设计皮肤"
             className={styles.chatInput}
             disabled={running}
             maxLength={2000}
             onChange={(event) => setInput(event.target.value)}
+            onPaste={(event) => {
+              if (event.clipboardData.files.length > 0) {
+                void addImageFiles(event.clipboardData.files);
+              }
+            }}
             onKeyDown={(event) => {
               if (
                 event.key === "Enter" &&
@@ -626,7 +777,10 @@ function ChatSession({
           <button
             aria-label={running ? "停止 AI" : "发送给 AI"}
             className={cx(styles.sendButton, running && styles.stop)}
-            disabled={!running && !input.trim()}
+            disabled={
+              !running &&
+              (attachmentBusy || (!input.trim() && attachments.length === 0))
+            }
             type="submit"
           >
             <Icon name={running ? "stop" : "send"} />
@@ -637,8 +791,8 @@ function ChatSession({
             {running
               ? "手工落笔已暂停，仍可旋转 3D 预览"
               : connection.contextWindow
-                ? `上下文约 ${Math.round(connection.contextWindow / 1000)}K · 检查图发送至当前模型；工作区会自动保存在本机`
-                : "皮肤检查图会发送至当前模型；工作区会自动保存在本机"}
+                ? `上下文约 ${Math.round(connection.contextWindow / 1000)}K · 附件与检查图发送至当前模型；原图保存在本机`
+                : "附件与皮肤检查图会发送至当前模型；原图保存在本机"}
           </span>
           <button
             className={styles.undoAiButton}

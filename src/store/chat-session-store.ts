@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { imageAttachmentLabel } from "../ai/imageAttachments";
 
 export const MAX_CHAT_SESSIONS = 50;
 export const DEFAULT_CHAT_SESSION_TITLE = "新对话";
@@ -124,9 +125,11 @@ function nextSessionTimestamps(
 export function deriveChatSessionTitle(
   messages: readonly ChatSessionMessage[],
 ): string {
+  let imageTitle: string | null = null;
   for (const message of messages) {
     if (message.role !== "user") continue;
     for (const part of message.parts) {
+      imageTitle ??= imageAttachmentLabel(part);
       if (
         typeof part !== "object" ||
         part === null ||
@@ -139,6 +142,10 @@ export function deriveChatSessionTitle(
       if (!text) continue;
       return text.length > 28 ? `${text.slice(0, 27)}…` : text;
     }
+  }
+  if (imageTitle) {
+    const title = `图片 · ${imageTitle}`;
+    return title.length > 28 ? `${title.slice(0, 27)}…` : title;
   }
   return DEFAULT_CHAT_SESSION_TITLE;
 }

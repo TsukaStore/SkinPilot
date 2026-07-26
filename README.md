@@ -2,6 +2,9 @@
 
 纯前端 Minecraft 皮肤编辑器，兼容 Java 旧版 64×32、Java/基岩版 64×64 与基岩版 128×128 人形皮肤，包含像素绘制、实时 3D 预览，以及可自主观察和修改皮肤的浏览器内 AI 工具循环。
 
+- 在线使用：[skinpilot.amatsuka.net](https://skinpilot.amatsuka.net/)
+- 源代码：[tsukastore/SkinPilot](https://github.com/tsukastore/SkinPilot)
+
 ## 工具链
 
 本项目使用 [Vite+](https://viteplus.dev/)（`vp`）统一开发、测试、检查与构建。需已安装全局 `vp`（`curl -fsSL https://vite.plus | bash`），包管理仍为 pnpm。
@@ -36,4 +39,4 @@ pnpm test:e2e      # Playwright
 - 通过 Java 玩家名或 UUID 导入时，公开玩家标识会发送给 PlayerDB 查询，皮肤 PNG 仅从 Minecraft 官方纹理域名下载。
 - 支持导出/导入完整项目包（皮肤、编辑器状态、撤销栈、对话历史；不含 API Key）。
 
-生产构建产物位于 `dist/`，可部署到任意静态托管服务。
+生产构建产物位于 `dist/`，官网以纯静态资源托管在 Cloudflare Pages。

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { imageAttachmentLabel } from "../../ai/imageAttachments";
 import {
   MAX_CHAT_SESSIONS,
   useChatSessionStore,
@@ -330,6 +331,7 @@ export function ChatHistoryDrawer({
 }
 
 function getSessionPreview(session: ChatSessionRecord): string {
+  let imageLabel: string | null = null;
   for (
     let messageIndex = session.messages.length - 1;
     messageIndex >= 0;
@@ -342,6 +344,7 @@ function getSessionPreview(session: ChatSessionRecord): string {
       partIndex -= 1
     ) {
       const part = message.parts[partIndex];
+      imageLabel ??= imageAttachmentLabel(part);
       if (
         typeof part === "object" &&
         part !== null &&
@@ -355,5 +358,6 @@ function getSessionPreview(session: ChatSessionRecord): string {
       }
     }
   }
+  if (imageLabel) return `图片 · ${imageLabel}`;
   return "尚无消息";
 }

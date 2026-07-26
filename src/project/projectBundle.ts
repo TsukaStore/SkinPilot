@@ -9,6 +9,10 @@ import {
   type ChatHistoryDocument,
   type ImportedChatMessage,
 } from "../ai/chatHistory";
+import {
+  MAX_STORED_IMAGE_DATA_BYTES,
+  measureUserImageDataBytes,
+} from "../ai/imageAttachments";
 import { createSkinDocument } from "../skin/document";
 import { exportSkinPng, importSkinPng } from "../skin/png";
 import type {
@@ -383,6 +387,7 @@ export async function captureProjectBundle(
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
         history: buildChatHistoryDocument(session.messages, {
+          imagePolicy: "user",
           now: options.now,
         }),
       })),
@@ -576,6 +581,14 @@ function parseProjectChatWorkspace(value: unknown): {
       messages: imported.messages,
     };
   });
+
+  const storedImageDataBytes = sessions.reduce(
+    (total, session) => total + measureUserImageDataBytes(session.messages),
+    0,
+  );
+  if (storedImageDataBytes > MAX_STORED_IMAGE_DATA_BYTES) {
+    throw new Error("项目中的对话图片超过 20MB 存储上限。");
+  }
 
   if (sessions.length === 0) {
     return parseLegacyProjectChat(null, undefined);

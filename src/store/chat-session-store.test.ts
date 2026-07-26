@@ -9,6 +9,9 @@ import {
   type ChatSessionRecord,
 } from "./chat-session-store";
 
+const VALID_PNG_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XhN3AAAAAElFTkSuQmCC";
+
 function userMessage(id: string, text: string): ChatSessionMessage {
   return {
     id,
@@ -47,6 +50,22 @@ describe("chat session store", () => {
     expect(title).toMatch(/^请把 外套改成蓝色/);
     expect(title.endsWith("…")).toBe(true);
     expect(deriveChatSessionTitle([])).toBe(DEFAULT_CHAT_SESSION_TITLE);
+    expect(
+      deriveChatSessionTitle([
+        {
+          id: "image-only",
+          role: "user",
+          parts: [
+            {
+              type: "file",
+              mediaType: "image/png",
+              filename: "reference.png",
+              url: VALID_PNG_DATA_URL,
+            },
+          ],
+        },
+      ]),
+    ).toBe("图片 · reference.png");
   });
 
   it("archives, switches, and restores independent sessions", () => {

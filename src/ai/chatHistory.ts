@@ -1,8 +1,15 @@
 /**
  * Portable SkinPilot AI chat transcript import/export.
- * API keys are never written. Large inspect images are stripped on export so
- * files stay small; the editor skin remains the pixel source of truth.
+ * API keys are never written. User-provided reference images can be retained,
+ * while reproducible inspect images are stripped to keep files manageable.
  */
+
+import {
+  isStoredUserImagePart,
+  MAX_STORED_IMAGE_DATA_BYTES,
+  measureUserImageDataBytes,
+  validateStoredUserImageParts,
+} from "./imageAttachments";
 
 export const CHAT_HISTORY_FORMAT = "skinpilot-ai-chat" as const;
 export const CHAT_HISTORY_VERSION = 1 as const;
@@ -28,8 +35,10 @@ export type ChatHistoryDocument = {
 
 export type ExportChatHistoryOptions = {
   connection?: ChatHistoryConnectionMeta;
-  /** Keep base64/image payloads (default false — strip for portable files). */
+  /** @deprecated Prefer imagePolicy. true keeps every image payload. */
   keepImages?: boolean;
+  /** Keep no images, only user attachments, or every image payload. */
+  imagePolicy?: "none" | "user" | "all";
   now?: () => Date;
 };
 
@@ -46,7 +55,7 @@ export type ImportedChatMessage = {
   metadata?: unknown;
 };
 
-const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
+const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
 const MAX_MESSAGES = 2_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -99,17 +108,57 @@ function stripImagesFromValue(value: unknown): unknown {
   return next;
 }
 
+function stripImagesExceptUserAttachments(value: unknown): unknown {
+  if (isStoredUserImagePart(value)) return value;
+  if (Array.isArray(value)) {
+    return value.map(stripImagesExceptUserAttachments);
+  }
+  if (!isRecord(value)) {
+    return looksLikeBase64ImagePayload(value)
+      ? "[image omitted in export]"
+      : value;
+  }
+
+  const next: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (
+      (key === "data" ||
+        key === "base64" ||
+        key === "image_url" ||
+        key === "url") &&
+      looksLikeBase64ImagePayload(entry)
+    ) {
+      next[key] = "[image omitted in export]";
+      continue;
+    }
+    next[key] = stripImagesExceptUserAttachments(entry);
+  }
+  return next;
+}
+
 export function buildChatHistoryDocument(
   messages: readonly unknown[],
   options: ExportChatHistoryOptions = {},
 ): ChatHistoryDocument {
-  const keepImages = options.keepImages === true;
+  const imagePolicy =
+    options.keepImages === true ? "all" : (options.imagePolicy ?? "none");
   const exportedAt = (options.now?.() ?? new Date()).toISOString();
-  const sanitizedMessages = keepImages
-    ? messages.map((message) => structuredCloneSafe(message))
-    : (messages.map((message) =>
-        stripImagesFromValue(structuredCloneSafe(message)),
-      ) as unknown[]);
+  const sourceMessages = messages.map((message) =>
+    structuredCloneSafe(message),
+  );
+  const sanitizedMessages = sourceMessages.map((message) => {
+    if (
+      imagePolicy === "all" ||
+      (imagePolicy === "user" && isRecord(message) && message.role === "user")
+    ) {
+      return imagePolicy === "all"
+        ? message
+        : stripImagesExceptUserAttachments(message);
+    }
+    return stripImagesFromValue(message);
+  });
+  const imagesStripped =
+    countImagePayloads(sanitizedMessages) < countImagePayloads(sourceMessages);
 
   return {
     format: CHAT_HISTORY_FORMAT,
@@ -125,9 +174,32 @@ export function buildChatHistoryDocument(
           reasoningEffort: options.connection.reasoningEffort,
         }
       : undefined,
-    imagesStripped: !keepImages,
+    imagesStripped,
     messages: sanitizedMessages,
   };
+}
+
+function countImagePayloads(value: unknown): number {
+  if (Array.isArray(value)) {
+    return value.reduce((total, entry) => total + countImagePayloads(entry), 0);
+  }
+  if (!isRecord(value)) return looksLikeBase64ImagePayload(value) ? 1 : 0;
+
+  let count = 0;
+  for (const [key, entry] of Object.entries(value)) {
+    if (
+      (key === "data" ||
+        key === "base64" ||
+        key === "image_url" ||
+        key === "url") &&
+      looksLikeBase64ImagePayload(entry)
+    ) {
+      count += 1;
+    } else {
+      count += countImagePayloads(entry);
+    }
+  }
+  return count;
 }
 
 function structuredCloneSafe<T>(value: T): T {
@@ -148,7 +220,7 @@ export function chatHistoryFilename(date = new Date()): string {
 
 export function parseChatHistoryJson(raw: string): ImportChatHistoryResult {
   if (raw.length > MAX_IMPORT_BYTES) {
-    throw new Error("对话文件过大（上限约 8MB）。");
+    throw new Error("对话文件过大（上限约 32MB）。");
   }
 
   let parsed: unknown;
@@ -183,6 +255,9 @@ export function parseChatHistoryJson(raw: string): ImportChatHistoryResult {
   const messages = parsed.messages.map((message, index) =>
     normalizeImportedMessage(message, index),
   );
+  if (measureUserImageDataBytes(messages) > MAX_STORED_IMAGE_DATA_BYTES) {
+    throw new Error("对话中的用户图片超过 20MB 存储上限。");
+  }
 
   const connection = isRecord(parsed.connection)
     ? {
@@ -251,7 +326,7 @@ function normalizeImportedMessage(
   let parts: unknown[];
   if (Array.isArray(message.parts)) {
     parts = message.parts.flatMap((part) => {
-      const normalized = normalizeImportedPart(part);
+      const normalized = normalizeImportedPart(part, role);
       return normalized == null ? [] : [normalized];
     });
   } else if (typeof message.content === "string") {
@@ -262,6 +337,7 @@ function normalizeImportedMessage(
     parts = message.content.flatMap((part) => {
       const normalized = normalizeImportedPart(
         normalizeLegacyContentPart(part),
+        role,
       );
       return normalized == null ? [] : [normalized];
     });
@@ -273,6 +349,9 @@ function normalizeImportedMessage(
   if (parts.length === 0 && role === "user") {
     parts = [{ type: "text", text: "", state: "done" }];
   }
+  if (role === "user") {
+    validateStoredUserImageParts(parts);
+  }
 
   return {
     id,
@@ -282,8 +361,40 @@ function normalizeImportedMessage(
   };
 }
 
-function normalizeImportedPart(part: unknown): Record<string, unknown> | null {
+function normalizeImportedPart(
+  part: unknown,
+  role: ImportedChatMessage["role"],
+): Record<string, unknown> | null {
   if (!isRecord(part) || typeof part.type !== "string") return null;
+  if (part.type === "file") {
+    if (
+      part.omitted === true ||
+      part.url === "[image omitted in export]" ||
+      part.url === "[图片已省略]"
+    ) {
+      const filename =
+        typeof part.filename === "string"
+          ? part.filename.trim().slice(0, 240)
+          : "";
+      return {
+        type: "text",
+        text: `[图片已从导出文件省略${filename ? `：${filename}` : ""}]`,
+        state: "done",
+      };
+    }
+    if (role !== "user" || !isStoredUserImagePart(part)) {
+      throw new Error("对话包含无效或不受支持的图片附件。");
+    }
+    return {
+      type: "file",
+      mediaType: part.mediaType,
+      filename:
+        typeof part.filename === "string"
+          ? part.filename.trim().slice(0, 240)
+          : undefined,
+      url: part.url,
+    };
+  }
   if (part.type !== "text" && part.type !== "reasoning") return part;
   if (typeof part.text !== "string") return null;
 
@@ -323,7 +434,7 @@ export async function readChatHistoryFile(
   file: File,
 ): Promise<ImportChatHistoryResult> {
   if (file.size > MAX_IMPORT_BYTES) {
-    throw new Error("对话文件过大（上限约 8MB）。");
+    throw new Error("对话文件过大（上限约 32MB）。");
   }
   const text = await file.text();
   return parseChatHistoryJson(text);

@@ -5,7 +5,10 @@ import {
   type LanguageModel,
   type LanguageModelMiddleware,
 } from "ai";
-import { createContextPruneMiddleware } from "./contextPolicy";
+import {
+  createContextPruneMiddleware,
+  PROMOTED_INSPECTION_MESSAGE,
+} from "./contextPolicy";
 import {
   lookupKnownContextWindow,
   normalizeModelCatalog,
@@ -398,7 +401,7 @@ export function promoteInspectionImagesForOpenAICompatible(
         content: [
           {
             type: "text",
-            text: "这是刚刚 inspectSkin 生成的皮肤联系表，请实际观察图片后继续设计或复查。",
+            text: PROMOTED_INSPECTION_MESSAGE,
           },
           ...pendingImages,
         ],

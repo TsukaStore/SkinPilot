@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { getPixel } from "../skin/document";
-import { createBlankSkin } from "../skin/document";
+import {
+  createBlankSkin,
+  createSkinDocument,
+  getPixel,
+} from "../skin/document";
 import { applySkinOperations } from "../skin/operations";
 import {
   captureProjectBundle,
+  parseProjectBundleJson,
   serializeProjectBundle,
 } from "../project/projectBundle";
 import {
@@ -11,11 +15,16 @@ import {
   useChatSessionStore,
 } from "../store/chat-session-store";
 import { useProjectLibraryStore } from "../store/project-library-store";
-import { resetSkinStoreForTests, useSkinStore } from "../store/skin-store";
+import {
+  bindWorkspaceAutosave,
+  resetSkinStoreForTests,
+  useSkinStore,
+} from "../store/skin-store";
 import {
   createProject,
   deleteProject,
   getActiveProjectId,
+  getProject,
   hydrateProjectsFromStorage,
   importFileAsNewProject,
   listProjects,
@@ -126,6 +135,46 @@ describe("multi-project persistence", () => {
 
     expect(getActiveProjectId()).toBe(second.id);
     expect(useSkinStore.getState().document.model).toBe("slim");
+  });
+
+  it("autosaves a replacement document with the same revision and model", async () => {
+    const created = await createProject({ name: "同修订替换", seed: "blank" });
+    const blank = createBlankSkin("classic");
+    const pixels = new Uint8ClampedArray(blank.pixels);
+    pixels.set([0x11, 0x22, 0x33, 0xff], (3 * blank.size + 2) * 4);
+    const replacement = createSkinDocument(pixels, "classic", 0);
+    const stopAutosave = bindWorkspaceAutosave(5);
+    let stopStatusListener = () => {};
+
+    try {
+      const saved = new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error("自动保存未完成")),
+          3_000,
+        );
+        stopStatusListener = useSkinStore.subscribe((state, previous) => {
+          if (
+            previous.draftStatus === "saving" &&
+            state.draftStatus === "saved"
+          ) {
+            clearTimeout(timeout);
+            stopStatusListener();
+            resolve();
+          }
+        });
+      });
+
+      useSkinStore.getState().loadDocument(replacement);
+      await saved;
+
+      const record = await getProject(created.id);
+      expect(record).not.toBeNull();
+      const snapshot = await parseProjectBundleJson(record!.json);
+      expect(getPixel(snapshot.document, 2, 3)).toBe("#112233FF");
+    } finally {
+      stopStatusListener();
+      stopAutosave();
+    }
   });
 
   it("activates a new project id before replacing the live workspace", async () => {

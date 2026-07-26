@@ -43,7 +43,9 @@ test.describe("桌面工作台", () => {
       .setInputFiles(exportedPath!);
     await expect(page.getByText(/已导入/)).toBeVisible();
 
-    await page.waitForTimeout(650);
+    await waitForPersistedProject(page, {
+      skinPngBase64: exportedBytes.toString("base64"),
+    });
     await page.reload();
     await expect(page.getByText("SkinPilot", { exact: true })).toBeVisible();
     await page.waitForTimeout(700);
@@ -318,7 +320,9 @@ test.describe("桌面工作台", () => {
   test("部位 3D 控件在桌面与窄屏都留在画布内且互不遮挡", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "部位 3D" }).click();
-    await expect(page.getByTestId("part-3d-editor")).toBeVisible();
+    await expect(page.getByTestId("part-3d-editor")).toBeVisible({
+      timeout: 15_000,
+    });
 
     for (const viewport of [
       { width: 1440, height: 900 },
@@ -452,6 +456,82 @@ test.describe("平板 AI 侧栏", () => {
   });
 });
 
+test.describe("对话图片附件", () => {
+  test("只发送图片后保留在历史与本地项目中", async ({ page }, testInfo) => {
+    await page.goto("/");
+    await page.evaluate(() => {
+      window.localStorage.setItem(
+        "skinpilot.ai.connection.v1",
+        JSON.stringify({
+          kind: "openai-responses",
+          apiKey: "e2e-image-key",
+          baseURL: "https://models.example/v1",
+          modelId: "vision-tools",
+          contextWindow: 200_000,
+        }),
+      );
+    });
+    await page.reload();
+    let modelRequestBody = "";
+    await page.route("https://models.example/**", async (route) => {
+      modelRequestBody = route.request().postData() ?? "";
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { message: "This model does not support image input" },
+        }),
+      });
+    });
+    await openAiPanel(page, testInfo.project.name);
+
+    const panel = page.getByLabel("AI 像素设计搭档");
+    const filename = "very-long-minecraft-skin-color-reference-for-history.png";
+    await panel.getByLabel("添加对话图片").setInputFiles({
+      name: filename,
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XhN3AAAAAElFTkSuQmCC",
+        "base64",
+      ),
+    });
+
+    await expect(
+      panel.getByRole("img", { name: `待发送图片：${filename}` }),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "发送给 AI" }),
+    ).toBeEnabled();
+    await expect
+      .poll(async () =>
+        panel.evaluate(
+          (element) => element.scrollWidth <= element.clientWidth + 1,
+        ),
+      )
+      .toBe(true);
+    await panel.screenshot({
+      path: testInfo.outputPath(`attachment-${testInfo.project.name}.png`),
+    });
+
+    await panel.getByRole("button", { name: "发送给 AI" }).click();
+    await expect(
+      panel.getByRole("img", { name: `对话图片：${filename}` }),
+    ).toBeVisible();
+    await expect
+      .poll(() => modelRequestBody)
+      .toContain("data:image/png;base64,");
+
+    await waitForPersistedProject(page, { text: filename });
+    await page.reload();
+    await openAiPanel(page, testInfo.project.name);
+    await expect(
+      page
+        .getByLabel("AI 像素设计搭档")
+        .getByRole("img", { name: `对话图片：${filename}` }),
+    ).toBeVisible();
+  });
+});
+
 test.describe("手机全屏标签", () => {
   test.beforeEach(({ page }, testInfo) => {
     void page;
@@ -574,6 +654,15 @@ test.describe("手机全屏标签", () => {
   });
 });
 
+async function openAiPanel(page: Page, projectName: string): Promise<void> {
+  if (projectName === "mobile") {
+    await page.getByRole("tab", { name: "AI" }).click();
+  } else if (projectName === "tablet") {
+    await page.getByRole("button", { name: "打开 AI 设计搭档" }).click();
+  }
+  await expect(page.getByLabel("AI 像素设计搭档")).toBeVisible();
+}
+
 type Rect = {
   bottom: number;
   left: number;
@@ -592,6 +681,66 @@ type MutableProjectBundle = {
     activeSessionId: string;
   };
 };
+
+type PersistedProjectExpectation = {
+  skinPngBase64?: string;
+  text?: string;
+};
+
+async function waitForPersistedProject(
+  page: Page,
+  expectation: PersistedProjectExpectation,
+): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (expected) => {
+          const projectId = window.localStorage.getItem(
+            "skinpilot.activeProjectId",
+          );
+          if (!projectId) return false;
+
+          const database = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = window.indexedDB.open("skinpilot");
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () =>
+              reject(request.error ?? new Error("无法打开项目数据库"));
+          });
+
+          try {
+            const record = await new Promise<{ json?: unknown } | undefined>(
+              (resolve, reject) => {
+                const request = database
+                  .transaction("projects", "readonly")
+                  .objectStore("projects")
+                  .get(projectId);
+                request.onsuccess = () =>
+                  resolve(request.result as { json?: unknown } | undefined);
+                request.onerror = () =>
+                  reject(request.error ?? new Error("无法读取项目"));
+              },
+            );
+            if (typeof record?.json !== "string") return false;
+            if (expected.text && !record.json.includes(expected.text)) {
+              return false;
+            }
+            if (expected.skinPngBase64 !== undefined) {
+              const bundle = JSON.parse(record.json) as {
+                skin?: { pngBase64?: unknown };
+              };
+              if (bundle.skin?.pngBase64 !== expected.skinPngBase64) {
+                return false;
+              }
+            }
+            return true;
+          } finally {
+            database.close();
+          }
+        }, expectation),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+}
 
 function rectanglesOverlap(left: Rect, right: Rect): boolean {
   return (

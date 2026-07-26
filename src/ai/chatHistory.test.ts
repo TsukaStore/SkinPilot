@@ -5,6 +5,9 @@ import {
   serializeChatHistory,
 } from "./chatHistory";
 
+const VALID_PNG_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XhN3AAAAAElFTkSuQmCC";
+
 describe("chatHistory", () => {
   it("exports messages without API keys and strips large image payloads", () => {
     const document = buildChatHistoryDocument(
@@ -105,6 +108,138 @@ describe("chatHistory", () => {
     expect(legacy.messages[0]?.parts).toEqual([
       { type: "text", text: "旧格式文本", state: "done" },
     ]);
+  });
+
+  it("retains user image attachments while stripping generated inspect images", () => {
+    const dataUrl = VALID_PNG_DATA_URL;
+    const exported = buildChatHistoryDocument(
+      [
+        {
+          id: "u-image",
+          role: "user",
+          parts: [
+            {
+              type: "file",
+              mediaType: "image/png",
+              filename: "reference.png",
+              url: dataUrl,
+            },
+            { type: "text", text: "参考这张配色", state: "done" },
+          ],
+        },
+        {
+          id: "a-inspect",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-inspectSkin",
+              toolCallId: "inspect",
+              state: "output-available",
+              output: {
+                base64: "A".repeat(5_000),
+                mediaType: "image/png",
+              },
+            },
+          ],
+        },
+      ],
+      { imagePolicy: "user" },
+    );
+
+    const json = serializeChatHistory(exported);
+    expect(json).toContain(dataUrl);
+    expect(json).not.toContain("A".repeat(100));
+    expect(exported.imagesStripped).toBe(true);
+
+    const imported = parseChatHistoryJson(json);
+    expect(imported.messages[0]?.parts[0]).toEqual({
+      type: "file",
+      mediaType: "image/png",
+      filename: "reference.png",
+      url: dataUrl,
+    });
+  });
+
+  it("rejects imported messages that exceed the per-turn image limit", () => {
+    expect(() =>
+      parseChatHistoryJson(
+        JSON.stringify({
+          format: "skinpilot-ai-chat",
+          version: 1,
+          exportedAt: "2026-01-01T00:00:00.000Z",
+          imagesStripped: false,
+          messages: [
+            {
+              id: "too-many-images",
+              role: "user",
+              parts: Array.from({ length: 5 }, (_, index) => ({
+                type: "file",
+                mediaType: "image/png",
+                filename: `${index}.png`,
+                url: VALID_PNG_DATA_URL,
+              })),
+            },
+          ],
+        }),
+      ),
+    ).toThrow(/最多附带 4 张/);
+  });
+
+  it("rejects remote images and turns old omitted images into text", () => {
+    const document = {
+      format: "skinpilot-ai-chat",
+      version: 1,
+      exportedAt: "2026-01-01T00:00:00.000Z",
+      imagesStripped: true,
+    };
+
+    expect(() =>
+      parseChatHistoryJson(
+        JSON.stringify({
+          ...document,
+          messages: [
+            {
+              id: "remote",
+              role: "user",
+              parts: [
+                {
+                  type: "file",
+                  mediaType: "image/png",
+                  filename: "tracker.png",
+                  url: "https://example.com/tracker.png",
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    ).toThrow(/图片附件/);
+
+    const omitted = parseChatHistoryJson(
+      JSON.stringify({
+        ...document,
+        messages: [
+          {
+            id: "omitted",
+            role: "user",
+            parts: [
+              {
+                type: "file",
+                mediaType: "image/png",
+                filename: "old.png",
+                omitted: true,
+                url: "[image omitted in export]",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(omitted.messages[0]?.parts[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("图片已从导出文件省略"),
+      state: "done",
+    });
   });
 
   it("rejects unknown formats", () => {

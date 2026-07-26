@@ -36,6 +36,9 @@ function seedConnectedSession() {
   );
 }
 
+const REFERENCE_IMAGE_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XhN3AAAAAElFTkSuQmCC";
+
 describe("AI 面板连接设置", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
@@ -64,31 +67,45 @@ describe("AI 面板连接设置", () => {
     const user = userEvent.setup();
     render(<AIPanel runtime={createRuntime()} />);
 
-    const history = buildChatHistoryDocument([
-      {
-        id: "u-import",
-        role: "user",
-        parts: [{ type: "text", text: "导入的用户消息", state: "done" }],
-      },
-      {
-        id: "a-import",
-        role: "assistant",
-        parts: [
-          {
-            type: "reasoning",
-            text: "先比较配色，再检查接缝",
-            state: "done",
-          },
-          { type: "text", text: "导入的助手回复", state: "done" },
-        ],
-      },
-    ]);
+    const history = buildChatHistoryDocument(
+      [
+        {
+          id: "u-import",
+          role: "user",
+          parts: [
+            {
+              type: "file",
+              mediaType: "image/png",
+              filename: "reference.png",
+              url: REFERENCE_IMAGE_DATA_URL,
+            },
+            { type: "text", text: "导入的用户消息", state: "done" },
+          ],
+        },
+        {
+          id: "a-import",
+          role: "assistant",
+          parts: [
+            {
+              type: "reasoning",
+              text: "先比较配色，再检查接缝",
+              state: "done",
+            },
+            { type: "text", text: "导入的助手回复", state: "done" },
+          ],
+        },
+      ],
+      { imagePolicy: "user" },
+    );
     const file = new File([serializeChatHistory(history)], "chat.json", {
       type: "application/json",
     });
     await user.upload(screen.getByLabelText("导入对话历史 JSON"), file);
 
     expect(await screen.findByText("导入的用户消息")).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "对话图片：reference.png" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("导入的助手回复")).toBeInTheDocument();
     const reasoningToggle = screen.getByRole("button", {
       name: /模型思考摘要/,
@@ -105,6 +122,69 @@ describe("AI 面板连接设置", () => {
           session.messages.some((message) => message.id === "u-original"),
         ),
     ).toBe(true);
+  });
+
+  it("可移除待发送图片，也可只发送图片并写入会话历史", async () => {
+    seedConnectedSession();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: { message: "This model does not support image input" },
+            }),
+            {
+              headers: { "Content-Type": "application/json" },
+              status: 400,
+            },
+          ),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<AIPanel runtime={createRuntime()} />);
+    const input = screen.getByLabelText("添加对话图片");
+    const encoded = REFERENCE_IMAGE_DATA_URL.slice(
+      REFERENCE_IMAGE_DATA_URL.indexOf(",") + 1,
+    );
+    const file = new File(
+      [Uint8Array.from(window.atob(encoded), (value) => value.charCodeAt(0))],
+      "reference.png",
+      { type: "image/png" },
+    );
+
+    await user.upload(input, file);
+    expect(
+      await screen.findByRole("img", {
+        name: "待发送图片：reference.png",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发送给 AI" })).toBeEnabled();
+
+    await user.click(
+      screen.getByRole("button", { name: "移除图片：reference.png" }),
+    );
+    expect(
+      screen.queryByRole("img", { name: "待发送图片：reference.png" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发送给 AI" })).toBeDisabled();
+
+    await user.upload(input, file);
+    await user.click(screen.getByRole("button", { name: "发送给 AI" }));
+
+    expect(
+      await screen.findByRole("img", { name: "对话图片：reference.png" }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        useChatSessionStore.getState().messages[0]?.parts[0],
+      ).toMatchObject({
+        type: "file",
+        mediaType: "image/png",
+        filename: "reference.png",
+      }),
+    );
   });
 
   it("项目在文件读取期间切换时会取消旧项目的对话导入", async () => {

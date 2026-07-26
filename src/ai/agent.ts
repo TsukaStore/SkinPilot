@@ -82,6 +82,7 @@ export function createSkinAgent(options: {
     pruneAgentMessages(messages, {
       contextWindow,
       maxInspectImages: 2,
+      maxUserImageMessages: 2,
       maxRecentUserTurns: 6,
     }).messages;
 

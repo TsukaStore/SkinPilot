@@ -15,6 +15,9 @@ import {
   serializeProjectBundle,
 } from "./projectBundle";
 
+const VALID_PNG_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XhN3AAAAAElFTkSuQmCC";
+
 describe("projectBundle", () => {
   beforeEach(() => {
     resetSkinStoreForTests(createBlankSkin("classic"));
@@ -82,7 +85,15 @@ describe("projectBundle", () => {
         {
           id: "u1",
           role: "user",
-          parts: [{ type: "text", text: "请画袖口", state: "done" }],
+          parts: [
+            {
+              type: "file",
+              mediaType: "image/png",
+              filename: "sleeve-reference.png",
+              url: VALID_PNG_DATA_URL,
+            },
+            { type: "text", text: "请画袖口", state: "done" },
+          ],
         },
         {
           id: "a1",
@@ -98,6 +109,21 @@ describe("projectBundle", () => {
           id: "u2",
           role: "user",
           parts: [{ type: "text", text: "再设计帽子", state: "done" }],
+        },
+        {
+          id: "a2",
+          role: "assistant",
+          parts: [
+            {
+              type: "tool-inspectSkin",
+              toolCallId: "inspect-project",
+              state: "output-available",
+              output: {
+                base64: "B".repeat(5_000),
+                mediaType: "image/png",
+              },
+            },
+          ],
         },
       ]);
     useChatSessionStore.getState().switchSession(firstChatId);
@@ -117,7 +143,10 @@ describe("projectBundle", () => {
     expect(bundle.history.future[0]?.chatSessionId).toBe("history-session");
     expect(bundle.chat.sessions).toHaveLength(2);
     expect(bundle.chat.activeSessionId).toBe(firstChatId);
-    expect(serializeProjectBundle(bundle)).not.toContain("sk-");
+    const serializedBundle = serializeProjectBundle(bundle);
+    expect(serializedBundle).not.toContain("sk-");
+    expect(serializedBundle).toContain(VALID_PNG_DATA_URL);
+    expect(serializedBundle).not.toContain("B".repeat(100));
 
     // Mutate live state, then restore.
     useSkinStore.getState().newBlank("classic");
@@ -166,7 +195,15 @@ describe("projectBundle", () => {
       {
         id: "u1",
         role: "user",
-        parts: [{ type: "text", text: "请画袖口", state: "done" }],
+        parts: [
+          {
+            type: "file",
+            mediaType: "image/png",
+            filename: "sleeve-reference.png",
+            url: VALID_PNG_DATA_URL,
+          },
+          { type: "text", text: "请画袖口", state: "done" },
+        ],
       },
       {
         id: "a1",

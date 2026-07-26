@@ -8,8 +8,10 @@
  */
 
 export type ContextPolicyOptions = {
-  /** How many inspect images to keep (tool results and promoted user images). */
+  /** How many inspect image messages to keep (tool results and promoted user images). */
   maxInspectImages?: number;
+  /** How many user messages with image attachments to keep. */
+  maxUserImageMessages?: number;
   /** How many trailing user turns to keep in full (excluding synthetic notes). */
   maxRecentUserTurns?: number;
   /** Optional model context window in tokens for pressure estimates. */
@@ -19,18 +21,23 @@ export type ContextPolicyOptions = {
 export type PruneStats = {
   keptInspectImages: number;
   droppedInspectImages: number;
+  keptUserImageMessages: number;
+  droppedUserImageMessages: number;
   compressedToolPayloads: number;
   collapsedOlderTurns: boolean;
   estimatedTokens: number;
 };
 
 const DEFAULT_MAX_INSPECT_IMAGES = 2;
+const DEFAULT_MAX_USER_IMAGE_MESSAGES = 2;
 const DEFAULT_MAX_RECENT_USER_TURNS = 6;
 /** Rough chars-per-token for mixed CJK/Latin UI text. */
 const CHARS_PER_TOKEN = 3;
 /** Contact-sheet / UV tiles are the dominant cost; fixed estimate per image. */
 const TOKENS_PER_IMAGE = 2200;
 const COMPACT_NOTE_PREFIX = "【会话压缩】";
+export const PROMOTED_INSPECTION_MESSAGE =
+  "这是刚刚 inspectSkin 生成的皮肤联系表，请实际观察图片后继续设计或复查。";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -87,11 +94,39 @@ function isPromotedInspectUserMessage(message: unknown): boolean {
       isRecord(part) &&
       part.type === "text" &&
       typeof part.text === "string" &&
-      part.text.includes("inspectSkin"),
+      part.text === PROMOTED_INSPECTION_MESSAGE,
   );
 }
 
-function stripImagesFromPart(part: unknown): unknown {
+function isUserAttachmentImageMessage(message: unknown): boolean {
+  return (
+    isRecord(message) &&
+    message.role === "user" &&
+    messageHasImage(message) &&
+    !isPromotedInspectUserMessage(message)
+  );
+}
+
+function stripUserAttachmentImagesFromPart(part: unknown): unknown {
+  if (!isRecord(part)) return part;
+
+  if (part.type === "file" && isImageMediaType(part.mediaType)) {
+    return {
+      type: "text",
+      text: `[历史附件图片已从模型上下文省略${typeof part.filename === "string" ? `：${part.filename}` : ""}]`,
+    };
+  }
+  if (part.type === "image") {
+    return {
+      type: "text",
+      text: "[历史附件图片已从模型上下文省略]",
+    };
+  }
+
+  return part;
+}
+
+function stripInspectImagesFromPart(part: unknown): unknown {
   if (!isRecord(part)) return part;
 
   if (part.type === "file" && isImageMediaType(part.mediaType)) {
@@ -305,7 +340,9 @@ export function isContextPressureHigh(
 function countInspectImages(messages: readonly unknown[]): number {
   let count = 0;
   for (const message of messages) {
-    if (messageHasImage(message)) count += 1;
+    if (messageHasImage(message) && !isUserAttachmentImageMessage(message)) {
+      count += 1;
+    }
   }
   return count;
 }
@@ -319,26 +356,56 @@ export function pruneAgentMessages<T>(
 ): { messages: T[]; stats: PruneStats } {
   const maxInspectImages =
     options.maxInspectImages ?? DEFAULT_MAX_INSPECT_IMAGES;
+  const maxUserImageMessages =
+    options.maxUserImageMessages ?? DEFAULT_MAX_USER_IMAGE_MESSAGES;
   const maxRecentUserTurns =
     options.maxRecentUserTurns ?? DEFAULT_MAX_RECENT_USER_TURNS;
 
   const source = [...messages] as unknown[];
 
-  // 1) Decide which image-bearing messages stay (most recent N).
-  const imageIndexes: number[] = [];
+  // 1) Keep independent recent windows for user attachments and inspect images.
+  const userImageIndexes: number[] = [];
+  const inspectImageIndexes: number[] = [];
   source.forEach((message, index) => {
-    if (messageHasImage(message)) imageIndexes.push(index);
+    if (!messageHasImage(message)) return;
+    if (isUserAttachmentImageMessage(message)) {
+      userImageIndexes.push(index);
+    } else {
+      inspectImageIndexes.push(index);
+    }
   });
-  const keepImage = new Set(imageIndexes.slice(-maxInspectImages));
+  const keepUserImage = new Set(
+    maxUserImageMessages > 0
+      ? userImageIndexes.slice(-maxUserImageMessages)
+      : [],
+  );
+  const keepInspectImage = new Set(
+    maxInspectImages > 0 ? inspectImageIndexes.slice(-maxInspectImages) : [],
+  );
   let droppedInspectImages = 0;
+  let droppedUserImageMessages = 0;
 
   let working = source.map((message, index) => {
-    if (!messageHasImage(message) || keepImage.has(index)) return message;
-    droppedInspectImages += 1;
+    if (!messageHasImage(message)) return message;
     if (!isRecord(message)) return message;
+
+    if (isUserAttachmentImageMessage(message)) {
+      if (keepUserImage.has(index)) return message;
+      droppedUserImageMessages += 1;
+      return {
+        ...message,
+        content: mapMessageContent(
+          message.content,
+          stripUserAttachmentImagesFromPart,
+        ),
+      };
+    }
+
+    if (keepInspectImage.has(index)) return message;
+    droppedInspectImages += 1;
     return {
       ...message,
-      content: mapMessageContent(message.content, stripImagesFromPart),
+      content: mapMessageContent(message.content, stripInspectImagesFromPart),
     };
   });
 
@@ -429,8 +496,10 @@ export function pruneAgentMessages<T>(
   return {
     messages: working as T[],
     stats: {
-      keptInspectImages: Math.min(imageIndexes.length, maxInspectImages),
+      keptInspectImages: keepInspectImage.size,
       droppedInspectImages,
+      keptUserImageMessages: keepUserImage.size,
+      droppedUserImageMessages,
       compressedToolPayloads,
       collapsedOlderTurns,
       estimatedTokens,
