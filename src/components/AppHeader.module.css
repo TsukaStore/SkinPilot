@@ -231,6 +231,12 @@
   gap: 8px;
 }
 
+.github-link {
+  flex: 0 0 auto;
+  color: var(--ink);
+  text-decoration: none;
+}
+
 .new-menu {
   position: relative;
 }

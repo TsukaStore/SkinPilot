@@ -104,6 +104,16 @@ describe("AppHeader", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("links to the public GitHub repository", () => {
+    render(<AppHeader onNotify={vi.fn()} />);
+
+    expect(
+      screen.getByRole("link", {
+        name: "在 GitHub 查看 SkinPilot 源代码",
+      }),
+    ).toHaveAttribute("href", "https://github.com/TsukaStore/SkinPilot");
+  });
+
   it("creates the matching Steve and Alex default skins", () => {
     render(<AppHeader onNotify={vi.fn()} />);
 

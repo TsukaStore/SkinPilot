@@ -289,6 +289,18 @@ export function AppHeader({ onNotify }: AppHeaderProps) {
       </div>
 
       <div className={styles.topbarActions}>
+        <a
+          className={cx(ui.button, styles.topbarButton, styles.githubLink)}
+          href="https://github.com/TsukaStore/SkinPilot"
+          rel="noreferrer noopener"
+          target="_blank"
+          aria-label="在 GitHub 查看 SkinPilot 源代码"
+          title="github.com/TsukaStore/SkinPilot"
+        >
+          <Icon name="github" />
+          <span className={styles.topbarActionLabel}>GitHub</span>
+        </a>
+
         <details
           className={styles.newMenu}
           data-topbar-menu=""
